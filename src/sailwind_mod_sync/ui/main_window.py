@@ -110,6 +110,26 @@ CATALOG_REFRESH_START_DELAY_MS = 1000
 # update check is due.
 PERIODIC_CHECK_INTERVAL_MS = 60 * 60 * 1000
 
+INSTALL_BUTTON_STYLE = """
+QPushButton {
+    background-color: #1565c0;
+    color: white;
+    font-weight: 600;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+QPushButton:hover {
+    background-color: #1976d2;
+}
+QPushButton:pressed {
+    background-color: #0d47a1;
+}
+QPushButton:disabled {
+    background-color: #90a4ae;
+    color: #eceff1;
+}
+"""
 PLAY_BUTTON_STYLE = """
 QPushButton {
     background-color: #2e7d32;
@@ -215,6 +235,10 @@ class MainWindow(QMainWindow):
         self.vanilla_button = QPushButton("Launch Vanilla")
         self.vanilla_button.setToolTip("Start Sailwind without mods (Doorstop disabled)")
         self.vanilla_button.clicked.connect(self._vanilla_clicked)
+        self.install_button = QPushButton("Install to Basegame")
+        self.install_button.setStyleSheet(INSTALL_BUTTON_STYLE)
+        self.install_button.setToolTip("Make the selected ModPack load on every Steam launch")
+        self.install_button.clicked.connect(self._install_to_basegame)
 
         new_btn = QPushButton("New")
         new_btn.clicked.connect(self._new_pack)
@@ -259,6 +283,7 @@ class MainWindow(QMainWindow):
         left_layout.addLayout(share_buttons)
         left_layout.addWidget(self.play_button)
         left_layout.addWidget(self.vanilla_button)
+        left_layout.addWidget(self.install_button)
 
         self.pack_view = PackView()
         self.catalog_view = CatalogView()
@@ -1862,6 +1887,9 @@ class MainWindow(QMainWindow):
             f"Start Sailwind with {installed} from Steam" if installed
             else "Start Sailwind without mods (Doorstop disabled)"
         )
+        is_installed = pack is not None and pack.id == self.manager.config.installed_pack_id
+        self.install_button.setText("Installed to Basegame" if is_installed else "Install to Basegame")
+        self.install_button.setEnabled(pack is not None and not is_installed and not self._busy)
 
     def _vanilla_clicked(self) -> None:
         if self._installed_pack_name() is not None:
@@ -2080,6 +2108,7 @@ class MainWindow(QMainWindow):
         self._on_ok = on_ok
         self.play_button.setEnabled(False)
         self.vanilla_button.setEnabled(False)
+        self.install_button.setEnabled(False)
         self.backup_action.setEnabled(False)
         self.restore_action.setEnabled(False)
         self.backup_saves_action.setEnabled(False)
@@ -2131,7 +2160,7 @@ class MainWindow(QMainWindow):
         self._update_bulk_actions_availability()
         controls = []
         if guid is None:
-            controls.extend([self.pack_list, self.play_button, self.vanilla_button])
+            controls.extend([self.pack_list, self.play_button, self.vanilla_button, self.install_button])
             controls.extend([*self._pack_buttons, *self._bulk_actions])
             for view in (self.catalog_view, self.library_view):
                 controls.extend(view.findChildren(QPushButton))
