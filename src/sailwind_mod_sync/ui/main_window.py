@@ -393,6 +393,7 @@ class MainWindow(QMainWindow):
         else:
             QTimer.singleShot(CATALOG_REFRESH_START_DELAY_MS, self._maybe_refresh_catalog)
         QTimer.singleShot(4000, self._maybe_check_updates)
+        QTimer.singleShot(4500, self._check_installed_base_game)
         QTimer.singleShot(AUTO_SCAN_START_DELAY_MS, self._maybe_auto_scan_mods)
         self._periodic_checks = QTimer(self)
         self._periodic_checks.setInterval(PERIODIC_CHECK_INTERVAL_MS)
@@ -719,6 +720,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Delete ModPack", f"Delete {pack.name}?") != QMessageBox.StandardButton.Yes:
             return
         try:
+            self.manager.on_pack_deleted(pack_id)
             self.manager.packs.delete(pack_id)
         except BulkRollbackError as exc:
             QMessageBox.warning(self, "Could not delete ModPack", str(exc))
@@ -1935,7 +1937,22 @@ class MainWindow(QMainWindow):
         splash.activateWindow()
         self.statusBar().showMessage(status)
 
+    def _check_installed_base_game(self) -> None:
+        try:
+            message = self.manager.check_installed_config()
+        except Exception as exc:
+            log.warning("Could not check the base-game install: %s", exc)
+            return
+        if message:
+            self.statusBar().showMessage(message, 15000)
+
     def _launch_splash_closed(self, splash: LaunchSplash) -> None:
+        # The game has read its config by now (window shown, or the wait gave up), so the
+        # installed modpack can go back in place for the next plain Steam launch.
+        try:
+            self.manager.restore_installed_config()
+        except Exception as exc:
+            log.warning("Could not restore the base-game install: %s", exc)
         if self._launch_splash is splash:
             self._launch_splash = None
             if splash._preview:
