@@ -898,5 +898,11 @@
     "repo": "https://github.com/FluffyJesus/San_Juan",
     "name": "San Juan",
     "plugin_folders": ["SanJuanShip"]
+  },
+  {
+    "guid": "vikingdmike.treasurehunt",
+    "repo": "https://github.com/Viking-D-Mike/MessageInABottle",
+    "name": "Message in a Bottle",
+    "plugin_folders": ["TesoroMod"]
   }
 ]

@@ -1020,6 +1020,21 @@ RELEASE_LAYOUTS = [
             "SanJuanShip/SanJuanShip.pdb",
         ),
     ),
+    (
+        "Viking-D-Mike/MessageInABottle",
+        "vikingdmike.treasurehunt",
+        "v1.0.0",
+        "MessageInABottle-1.0.0.zip",
+        (
+            "manifest.json",
+            "README.md",
+            "CHANGELOG.md",
+            "icon.png",
+            "plugins/TesoroMod.dll",
+            "plugins/tesoro_bundle",
+            "plugins/botella_rota.wav",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1052,6 +1067,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "Dixiecapt/Merchant-Landholdings": "SailwindFarming",
     "Dixiecapt/Tamarack-Island": "TamarackIsland",
     "FluffyJesus/San_Juan": "SanJuanShip",
+    "Viking-D-Mike/MessageInABottle": "TesoroMod",
 }
 
 
