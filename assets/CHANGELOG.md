@@ -1,6 +1,6 @@
 # Change Log
 
-## 0.8.1rc8 (2026-11-24)
+## 0.8.1rc9 (2026-11-28)
 
 - Mod Details shows the mods a mod declares it needs
 - Adding a mod offers the mods it needs, and removing, disabling or enabling a mod checks what depends on it
@@ -9,7 +9,8 @@
 - GitHub prereleases are shown and can optionally be offered as mod updates
 - Mods can include BepInEx patchers, so VR packs launch from Mod Sync
 - Adding HelmVR also offers UUVR, which isn't listed in the catalog on its own
-- Packs without UUVR and `Play Vanilla` turn UUVR's VR setting off again, so they open on your monitor
+- Toggling or removing HelmVR toggles or removes UUVR with it, and disabling or removing HelmVR clears UUVR's patcher and restores flatscreen settings before launch (thanks @KeeviDev for reporting)
+- Packs without VR and `Play Vanilla` turn UUVR's VR setting off again, so they open on your monitor
 - Added SailMaster, Sail Emblems, Sailor's Keepsakes, Voyage Recorder, Throwing Hooks, Terra Incognita and HelmVR to the catalog
 
 ## 0.8.0 (2026-11-10)
