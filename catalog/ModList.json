@@ -892,5 +892,11 @@
     "repo": "https://github.com/Dixiecapt/Tamarack-Island",
     "name": "Tamarack Island & Dalkey Reef",
     "plugin_folders": ["TamarackIsland"]
+  },
+  {
+    "guid": "sanjuan.ship",
+    "repo": "https://github.com/FluffyJesus/San_Juan",
+    "name": "San Juan",
+    "plugin_folders": ["SanJuanShip"]
   }
 ]

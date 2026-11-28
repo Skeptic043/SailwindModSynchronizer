@@ -743,5 +743,10 @@
     "guid": "com.dixiecapt.sailwind.martellotower",
     "repo": "https://github.com/Dixiecapt/Tamarack-Island",
     "version": "v0.22.11-beta"
+  },
+  {
+    "guid": "sanjuan.ship",
+    "repo": "https://github.com/FluffyJesus/San_Juan",
+    "version": "1.0.0"
   }
 ]

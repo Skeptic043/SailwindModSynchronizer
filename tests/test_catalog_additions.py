@@ -1008,6 +1008,18 @@ RELEASE_LAYOUTS = [
             "dalkey/dalkey_splat_west.png",
         ),
     ),
+    (
+        "FluffyJesus/San_Juan",
+        "sanjuan.ship",
+        "1.0.0",
+        "SanJuanShip.zip",
+        (
+            "SanJuanShip/SanJuanShip.dll",
+            "SanJuanShip/sanjuan",
+            "SanJuanShip/SanJuanShip.deps.json",
+            "SanJuanShip/SanJuanShip.pdb",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1039,6 +1051,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "NANDbrew/ThrowableRopes": "ThrowableRopes",
     "Dixiecapt/Merchant-Landholdings": "SailwindFarming",
     "Dixiecapt/Tamarack-Island": "TamarackIsland",
+    "FluffyJesus/San_Juan": "SanJuanShip",
 }
 
 
