@@ -53,7 +53,13 @@ from sailwind_mod_sync.library.aliases import load_aliases, save_aliases
 from sailwind_mod_sync.library.download import ensure_bepinex, ensure_mod_artifact
 from sailwind_mod_sync.library.hashing import dir_size
 from sailwind_mod_sync.library.name_discovery import record_library_plugin_names
-from sailwind_mod_sync.library.special_mods import artifact_ready, coop_dll_search_path, known_repo_for, unlisted_mod_name
+from sailwind_mod_sync.library.special_mods import (
+    artifact_ready,
+    coop_dll_search_path,
+    known_repo_for,
+    tied_pack_guids,
+    unlisted_mod_name,
+)
 from sailwind_mod_sync.library.store import LibraryStore, artifact_source, source_matches
 from sailwind_mod_sync.logutil import log_duration, setup_logging
 from sailwind_mod_sync.models import (
@@ -1335,7 +1341,10 @@ class Manager:
         self, pack_id: str, guid: str, enabled: bool, *, resolve_conflicts: ConflictResolver | None = None,
     ) -> ModPack:
         self.packs.check_recovery(pack_id)
-        self._set_bulk_mod_enabled(pack_id, guid, enabled, resolve_conflicts)
+        pack = self.packs.get(pack_id)
+        targets = [guid, *sorted(tied_pack_guids(pack, (guid,)) - {guid})]
+        for target in targets:
+            self._set_bulk_mod_enabled(pack_id, target, enabled, resolve_conflicts)
         return self.packs.get(pack_id)
 
     def set_all_mods_enabled(
@@ -1356,8 +1365,9 @@ class Manager:
     ) -> tuple[int, list[str]]:
         self.packs.check_recovery(pack_id)
         pack = self.packs.get(pack_id)
+        target_guids = tied_pack_guids(pack, guids) if guids is not None else None
         pending = [mod.guid for mod in pack.mods
-                   if mod.enabled != enabled and (guids is None or mod.guid in guids)]
+                   if mod.enabled != enabled and (target_guids is None or mod.guid in target_guids)]
         failures: list[str] = []
         changed = 0
         verb = "Enabling" if enabled else "Disabling"

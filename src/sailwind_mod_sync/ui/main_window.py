@@ -47,6 +47,7 @@ from sailwind_mod_sync.game.proton import (
     set_prefix_winhttp_override,
 )
 from sailwind_mod_sync.game.saves import inspect_saves_zip
+from sailwind_mod_sync.library.special_mods import tied_guids
 from sailwind_mod_sync.library.store import artifact_source
 from sailwind_mod_sync.log_export import export_logs
 from sailwind_mod_sync.manager import Manager
@@ -1481,7 +1482,8 @@ class MainWindow(QMainWindow):
         if not pack_id:
             return
         targets = [guid]
-        dependents = self.manager.dependents(pack_id, guid)
+        tied = {partner.casefold() for partner in tied_guids(guid)}
+        dependents = [item for item in self.manager.dependents(pack_id, guid) if item.casefold() not in tied]
         if dependents:
             answer = self._ask_dependents(guid, dependents, "Remove")
             if answer is None:
@@ -1505,7 +1507,11 @@ class MainWindow(QMainWindow):
             self._enable_mod(pack_id, guid)
             return
         also: list[str] = []
-        dependents = self.manager.dependents(pack_id, guid, enabled_only=True)
+        tied = {partner.casefold() for partner in tied_guids(guid)}
+        dependents = [
+            item for item in self.manager.dependents(pack_id, guid, enabled_only=True)
+            if item.casefold() not in tied
+        ]
         if dependents:
             answer = self._ask_dependents(guid, dependents, "Disable")
             if answer is None:
@@ -1521,8 +1527,10 @@ class MainWindow(QMainWindow):
         pin = self.manager.packs.get(pack_id).find_mod(guid)
         plan = self.manager.dependency_plan(pack_id, guid, self.manager.library.pinned_key(pin))
         name = self.manager.mod_display_name
-        if plan.enable and not ask_enable_required(name(guid), [name(item) for item in plan.enable], self):
-            plan = replace(plan, enable=[])
+        tied = {partner.casefold() for partner in tied_guids(guid)}
+        ask_enable = [item for item in plan.enable if item.casefold() not in tied]
+        if ask_enable and not ask_enable_required(name(guid), [name(item) for item in ask_enable], self):
+            plan = replace(plan, enable=[item for item in plan.enable if item.casefold() in tied])
         add = self._ask_dependencies(plan) if plan.asks else False
         if add is None:
             # The checkbox already shows the click; put it back.

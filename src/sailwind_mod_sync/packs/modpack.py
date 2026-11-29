@@ -143,15 +143,21 @@ class PackStore:
         return pack
 
     def remove_mod(self, pack_id: str, guid: str) -> ModPack:
+        from sailwind_mod_sync.library.special_mods import tied_pack_guids
+
         pack = self.get(pack_id)
-        target = pack.find_mod(guid)
-        pack.mods = [mod for mod in pack.mods if mod.guid != guid]
+        removing = tied_pack_guids(pack, (guid,)) or {guid}
+        targets = [mod for mod in pack.mods if mod.guid in removing]
+        pack.mods = [mod for mod in pack.mods if mod.guid not in removing]
         self.save(pack)
-        if target:
+        if targets:
             from sailwind_mod_sync.packs.instance import remove_plugin_folders
 
-            remove_plugin_folders(self.plugins_dir(pack_id), target.plugin_folders)
-            drop_record(self.pack_dir(pack_id), guid)
+            plugins = self.plugins_dir(pack_id)
+            pack_dir = self.pack_dir(pack_id)
+            for target in targets:
+                remove_plugin_folders(plugins, target.plugin_folders)
+                drop_record(pack_dir, target.guid)
         return pack
 
     def export_json(self, pack_id: str, dest: Path) -> Path:

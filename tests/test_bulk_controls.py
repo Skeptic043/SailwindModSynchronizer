@@ -1269,3 +1269,51 @@ def test_failed_background_scan_keeps_its_message_visible(window, monkeypatch):
     window._mod_scan_running = True
     window._mod_scan_failed("TokenAuthError: Bad credentials")
     assert window.statusBar().currentMessage() == "Update scan skipped: invalid GitHub token"
+
+
+def test_helmvr_and_uuvr_toggle_and_remove_together_without_prompts(window, manager, monkeypatch):
+    from sailwind_mod_sync.ui import main_window as main_window_module
+
+    app, window = window
+    pack = manager.packs.get(manager.config.last_pack_id)
+    helmvr = "com.skeptic043.sailwind.helmvr"
+    uuvr = "raicuparta.uuvr-legacy"
+    add_mod(manager, pack, helmvr, enabled=True)
+    add_mod(manager, pack, uuvr, enabled=True)
+    window._reload_views()
+
+    prompts: list[str] = []
+    monkeypatch.setattr(main_window_module, "ask_dependents", lambda *args, **kwargs: prompts.append("dependents"))
+    monkeypatch.setattr(main_window_module, "ask_enable_required", lambda *args, **kwargs: prompts.append("enable"))
+    monkeypatch.setattr(main_window_module, "ask_dependencies", lambda *args, **kwargs: prompts.append("deps"))
+
+    # Disabling HelmVR disables UUVR too, with no dialog.
+    window._toggle_mod(helmvr, False)
+    wait_for_changes(app, window)
+    reloaded = manager.packs.get(pack.id)
+    assert not reloaded.find_mod(helmvr).enabled
+    assert not reloaded.find_mod(uuvr).enabled
+    assert not prompts
+
+    # Enabling HelmVR re-enables UUVR too, with no dialog.
+    window._toggle_mod(helmvr, True)
+    wait_for_changes(app, window)
+    reloaded = manager.packs.get(pack.id)
+    assert reloaded.find_mod(helmvr).enabled
+    assert reloaded.find_mod(uuvr).enabled
+    assert not prompts
+
+    # Disabling UUVR disables HelmVR too, with no dialog.
+    window._toggle_mod(uuvr, False)
+    wait_for_changes(app, window)
+    reloaded = manager.packs.get(pack.id)
+    assert not reloaded.find_mod(helmvr).enabled
+    assert not reloaded.find_mod(uuvr).enabled
+    assert not prompts
+
+    # Removing HelmVR removes UUVR too, with no dialog.
+    window._remove_mod(helmvr)
+    reloaded = manager.packs.get(pack.id)
+    assert reloaded.find_mod(helmvr) is None
+    assert reloaded.find_mod(uuvr) is None
+    assert not prompts

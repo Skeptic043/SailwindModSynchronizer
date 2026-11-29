@@ -84,7 +84,6 @@ def _ingest_bepinex(manager: Manager, tmp_path: Path) -> None:
         {
             "BepInExPack/winhttp.dll": b"dll",
             "BepInExPack/BepInEx/core/BepInEx.Preloader.dll": b"MZ",
-            "BepInExPack/BepInEx/patchers/.keep": b"",
         },
     )
     manager.library.ingest_bepinex_zip("5.4.2305", bepinex_zip)
@@ -537,6 +536,14 @@ def test_play_installs_uuvr_patcher_and_starts_from_flat_settings(paths: AppPath
         source_url="https://example/uuvr-mono-legacy.zip",
         keep_folders=["Uuvr"],
     )
+    manager.library.ingest_mod_zip(
+        "com.skeptic043.sailwind.helmvr",
+        "0.11.0",
+        _zip_with(tmp_path / "HelmVR.zip", {"BepInEx/plugins/HelmVR/HelmVR.dll": b"MZ"}),
+        version_raw="v0.11.0",
+        repo="https://github.com/Skeptic043/Sailwind-HelmVR",
+        source_url="https://example/HelmVR.zip",
+    )
     pack = manager.packs.list_packs()[0]
     pack.bepinex = "5.4.2305"
     manager.packs.save(pack)
@@ -547,6 +554,15 @@ def test_play_installs_uuvr_patcher_and_starts_from_flat_settings(paths: AppPath
             version="0.4.0",
             repo="https://github.com/Raicuparta/uuvr",
             plugin_folders=["Uuvr"],
+        ),
+    )
+    manager.packs.upsert_mod(
+        pack.id,
+        PinnedMod(
+            guid="com.skeptic043.sailwind.helmvr",
+            version="0.11.0",
+            repo="https://github.com/Skeptic043/Sailwind-HelmVR",
+            plugin_folders=["HelmVR"],
         ),
     )
     patchers = manager.packs.instance_dir(pack.id) / "BepInEx" / "patchers"
@@ -563,11 +579,70 @@ def test_play_installs_uuvr_patcher_and_starts_from_flat_settings(paths: AppPath
 
     (data / "globalgamemanagers.bak").write_bytes(FLAT_SETTINGS)
     (data / "globalgamemanagers").write_bytes(VR_SETTINGS)
-    manager.set_mod_enabled(pack.id, "raicuparta.uuvr-legacy", False)
+    manager.set_mod_enabled(pack.id, "com.skeptic043.sailwind.helmvr", False)
+    reloaded = manager.packs.get(pack.id)
+    assert not reloaded.find_mod("com.skeptic043.sailwind.helmvr").enabled
+    assert not reloaded.find_mod("raicuparta.uuvr-legacy").enabled
     with patch("sailwind_mod_sync.manager.launch_modded"):
         manager.play(pack.id)
     assert not (patchers / "Uuvr").exists()
     assert (data / "globalgamemanagers").read_bytes() == FLAT_SETTINGS
+
+    # Re-enabling HelmVR turns UUVR back on and restores its patcher on next launch.
+    manager.set_mod_enabled(pack.id, "com.skeptic043.sailwind.helmvr", True)
+    reloaded = manager.packs.get(pack.id)
+    assert reloaded.find_mod("com.skeptic043.sailwind.helmvr").enabled
+    assert reloaded.find_mod("raicuparta.uuvr-legacy").enabled
+    with patch("sailwind_mod_sync.manager.launch_modded"):
+        manager.play(pack.id)
+    assert (patchers / "Uuvr" / "Uuvr.Patcher.dll").is_file()
+
+    # Removing HelmVR removes UUVR too, and the next launch drops the leftover patcher.
+    manager.packs.remove_mod(pack.id, "com.skeptic043.sailwind.helmvr")
+    reloaded = manager.packs.get(pack.id)
+    assert reloaded.find_mod("com.skeptic043.sailwind.helmvr") is None
+    assert reloaded.find_mod("raicuparta.uuvr-legacy") is None
+    with patch("sailwind_mod_sync.manager.launch_modded"):
+        manager.play(pack.id)
+    assert not (patchers / "Uuvr").exists()
+    manager.close()
+
+
+def test_uuvr_without_helmvr_does_not_activate_on_play(paths: AppPaths, tmp_path: Path) -> None:
+    """An orphaned UUVR pin (without enabled HelmVR) never installs its patcher or plugin DLL."""
+    game = _vr_game(tmp_path)
+    manager = Manager(paths=paths, config=AppConfig(game_path=str(game)), http=_NoHttp())
+    _ingest_bepinex(manager, tmp_path)
+    manager.library.ingest_mod_zip(
+        "raicuparta.uuvr-legacy",
+        "0.4.0",
+        _zip_with(tmp_path / "uuvr-mono-legacy.zip", UUVR_ZIP),
+        version_raw="v0.4.0",
+        repo="https://github.com/Raicuparta/uuvr",
+        source_url="https://example/uuvr-mono-legacy.zip",
+        keep_folders=["Uuvr"],
+    )
+    pack = manager.packs.list_packs()[0]
+    pack.bepinex = "5.4.2305"
+    manager.packs.save(pack)
+    manager.packs.upsert_mod(
+        pack.id,
+        PinnedMod(
+            guid="raicuparta.uuvr-legacy",
+            version="0.4.0",
+            repo="https://github.com/Raicuparta/uuvr",
+            plugin_folders=["Uuvr"],
+            enabled=True,
+        ),
+    )
+    patchers = manager.packs.instance_dir(pack.id) / "BepInEx" / "patchers"
+    (patchers / "Uuvr").mkdir(parents=True)
+    (patchers / "Uuvr" / "Uuvr.Patcher.dll").write_bytes(b"MZ")
+    with patch("sailwind_mod_sync.manager.launch_modded"):
+        manager.play(pack.id)
+    assert not (patchers / "Uuvr").exists()
+    assert not (manager.packs.plugins_dir(pack.id) / "Uuvr" / "Uuvr.dll").exists()
+    assert (game / "Sailwind_Data" / "globalgamemanagers").read_bytes() == FLAT_SETTINGS
     manager.close()
 
 
