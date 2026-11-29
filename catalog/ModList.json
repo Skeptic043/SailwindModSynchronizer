@@ -24,12 +24,6 @@
     "plugin_folders": ["CustomItemSpawner"]
   },
   {
-    "guid": "com.dizzy.sailwind.calendar",
-    "repo": "https://github.com/foxyv/dizzy_sailwind_mods",
-    "name": "Dizzy.Calendar",
-    "plugin_folders": ["Dizzy.Calendar"]
-  },
-  {
     "guid": "com.dizzy.sailwind.nudge",
     "repo": "https://github.com/foxyv/HammerNudge",
     "name": "Dizzy.Nudge",

@@ -953,7 +953,7 @@ def test_supplemental_catalog_has_unique_matching_release_entries():
 
 def test_unavailable_or_obsolete_mods_are_not_listed():
     mods, versions = _catalog_data()
-    removed = {"archie.Logbook", "DogEggz.Moorlinefix"}
+    removed = {"archie.Logbook", "DogEggz.Moorlinefix", "com.dizzy.sailwind.calendar"}
     assert removed.isdisjoint(item["guid"] for item in mods)
     assert removed.isdisjoint(item["guid"] for item in versions)
 
