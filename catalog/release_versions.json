@@ -76,8 +76,8 @@
   },
   {
     "guid": "com.TheOriginOfAllEvil.riverSloop",
-    "repo": "https://github.com/TheOriginOfAllEvil/Shattered-Seas-Expansion",
-    "version": "b1.2.8"
+    "repo": "https://github.com/TheOriginOfAllEvil/Shroud-Small-Standalone",
+    "version": "1.4.0"
   },
   {
     "guid": "com.TheOriginOfAllEvil.ShatteredSeas",
@@ -728,5 +728,40 @@
     "guid": "com.skeptic043.sailwind.helmvr",
     "repo": "https://github.com/Skeptic043/Sailwind-HelmVR",
     "version": "v0.10.4"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.vittles",
+    "repo": "https://github.com/Dixiecapt/Vittles",
+    "version": "v1.0.64"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.basecamp",
+    "repo": "https://github.com/Dixiecapt/BaseCamp",
+    "version": "v0.1.3-beta"
+  },
+  {
+    "guid": "com.nandbrew.throwableropes",
+    "repo": "https://github.com/NANDbrew/ThrowableRopes",
+    "version": "v0.0.1"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.farming",
+    "repo": "https://github.com/Dixiecapt/Merchant-Landholdings",
+    "version": "v0.37.8-beta"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.martellotower",
+    "repo": "https://github.com/Dixiecapt/Tamarack-Island",
+    "version": "v0.22.11-beta"
+  },
+  {
+    "guid": "sanjuan.ship",
+    "repo": "https://github.com/FluffyJesus/San_Juan",
+    "version": "1.0.0"
+  },
+  {
+    "guid": "vikingdmike.treasurehunt",
+    "repo": "https://github.com/Viking-D-Mike/MessageInABottle",
+    "version": "v1.0.0"
   }
 ]
