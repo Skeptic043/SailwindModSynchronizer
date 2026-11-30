@@ -4,6 +4,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from sailwind_mod_sync.library.special_mods import is_mod_active
 from sailwind_mod_sync.library.store import LibraryStore
 from sailwind_mod_sync.models import ModPack, PinnedMod
 from sailwind_mod_sync.packs.plugin_files import (
@@ -29,12 +30,13 @@ def ensure_instance_bepinex(instance_dir: Path, bepinex_extracted: Path) -> Path
     dst = instance_dir / "BepInEx"
     for sub in ("core", "patchers"):
         src_sub = src / sub
-        if not src_sub.exists():
-            continue
         dst_sub = dst / sub
         if dst_sub.exists():
             shutil.rmtree(dst_sub)
-        shutil.copytree(src_sub, dst_sub)
+        if src_sub.exists():
+            shutil.copytree(src_sub, dst_sub)
+        elif sub == "patchers":
+            dst_sub.mkdir(parents=True, exist_ok=True)
     (dst / "plugins").mkdir(parents=True, exist_ok=True)
     (dst / "config").mkdir(parents=True, exist_ok=True)
     for extra in ("unity-libs", "cache"):
@@ -62,12 +64,13 @@ def sync_pack_plugins(
         available = store.has_mod(pinned.guid, key)
         extracted = store.mod_extracted(pinned.guid, key)
         folders = pinned.plugin_folders
-        if pinned.enabled and available:
+        active = is_mod_active(pack, pinned)
+        if active and available:
             folders = pinned.plugin_folders or [p.name for p in extracted.iterdir() if p.is_dir()]
             folders = [folder for folder in folders if (extracted / folder).exists()]
         # A pin can also own folders it keeps only for players' files; inspect those too.
         owned = pinned.plugin_folders or folders
-        mods.append((pinned, key, available, extracted, folders, owned))
+        mods.append((pinned, key, available, extracted, folders, owned, active))
         # Mods can share a folder; each one only manages the files its package or record names.
         recorded = baselines.get(pinned.guid)
         claims[pinned.guid] = (package_paths(extracted, folders) if available else set()) | {
@@ -75,15 +78,15 @@ def sync_pack_plugins(
         }
     # Two mods can ship the same path; the later one in the pack wins, as its files are applied last.
     shipped = [
-        package_paths(extracted, folders) if pinned.enabled and available else set()
-        for pinned, _key, available, extracted, folders, _owned in mods
+        package_paths(extracted, folders) if active and available else set()
+        for _pinned, _key, available, extracted, folders, _owned, active in mods
     ]
     plans: list[tuple[FilePlan, str | None]] = []
-    for index, (pinned, key, available, extracted, folders, owned) in enumerate(mods):
+    for index, (pinned, key, available, extracted, folders, owned, active) in enumerate(mods):
         claimed = set().union(*(paths for guid, paths in claims.items() if guid != pinned.guid))
         superseded = set().union(*shipped[index + 1:])
         baseline = baselines.get(pinned.guid)
-        if not pinned.enabled:
+        if not active:
             # BepInEx loads only DLLs, so edited and runtime files can stay for re-enabling.
             if baseline is None and available:
                 baseline = baseline_from_package(extracted, folders)
@@ -102,6 +105,23 @@ def sync_pack_plugins(
         apply_file_plan(plan, use_new, plugins_dir)
     save_records(pack_dir, [(plan, key) for plan, key in plans if key is not None],
                  asked=resolve_conflicts is not None)
+
+
+def sync_pack_patchers(pack: ModPack, patchers_dir: Path, store: LibraryStore) -> None:
+    """Add the patchers of the pack's enabled mods to BepInEx/patchers, freshly reset from BepInExPack."""
+    for pinned in pack.mods:
+        if not is_mod_active(pack, pinned):
+            continue
+        source = store.mod_patchers(pinned.guid, store.pinned_key(pinned))
+        if not source.is_dir():
+            continue
+        patchers_dir.mkdir(parents=True, exist_ok=True)
+        for folder in source.iterdir():
+            target = patchers_dir / folder.name
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(folder, target)
+            log.info("Added patcher %s from %s", folder.name, pinned.guid)
 
 
 def install_pinned_into_plugins(pinned: PinnedMod, extracted: Path, plugins_dir: Path) -> list[str]:

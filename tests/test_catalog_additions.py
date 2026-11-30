@@ -928,6 +928,19 @@ RELEASE_LAYOUTS = [
             "TerraIncognita.dll",
         ),
     ),
+    (
+        "Skeptic043/Sailwind-HelmVR",
+        "com.skeptic043.sailwind.helmvr",
+        "v0.10.4",
+        "HelmVR-0.10.4.zip",
+        (
+            "BepInEx/plugins/HelmVR/HelmVR.dll",
+            "CHANGELOG.md",
+            "LICENSE",
+            "README.md",
+            "manifest.json",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -955,6 +968,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "Skeptic043/sailwind-voyage-recorder": "VoyageRecorder",
     "Viking-D-Mike/ThrowingHooks": "GarfioMod",
     "FluffyJesus/Terra_Incognita": "TerraIncognita",
+    "Skeptic043/Sailwind-HelmVR": "HelmVR",
 }
 
 

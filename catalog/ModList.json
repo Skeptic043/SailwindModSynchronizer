@@ -868,5 +868,13 @@
     "repo": "https://github.com/FluffyJesus/Terra_Incognita",
     "name": "Terra Incognita",
     "plugin_folders": ["TerraIncognita"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.helmvr",
+    "repo": "https://github.com/Skeptic043/Sailwind-HelmVR",
+    "name": "HelmVR",
+    "plugin_folders": [
+      "HelmVR"
+    ]
   }
 ]
