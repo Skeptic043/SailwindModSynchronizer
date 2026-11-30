@@ -880,11 +880,6 @@ class Manager:
         meta = self.library.read_mod_meta(guid, key)
         if meta is None:
             raise FileNotFoundError(f"{guid} {key} is not in the library")
-        if is_coop_guid(guid):
-            self._pin_bundled_player_model(
-                pack_id, key, progress=progress, resolve_conflicts=resolve_conflicts,
-                resolve_unowned_folders=resolve_unowned_folders,
-            )
         if resolve_dependencies is not None and self.packs.get(pack_id).find_mod(guid) is None:
             plan = self.dependency_plan(pack_id, guid, key)
             add = resolve_dependencies(plan) if plan.asks else True
@@ -895,6 +890,11 @@ class Manager:
                     pack_id, plan, add=add, progress=progress, resolve_conflicts=resolve_conflicts,
                     resolve_unowned_folders=resolve_unowned_folders,
                 )
+        if is_coop_guid(guid):
+            self._pin_bundled_player_model(
+                pack_id, key, progress=progress, resolve_conflicts=resolve_conflicts,
+                resolve_unowned_folders=resolve_unowned_folders,
+            )
         if progress:
             progress(f"Adding {guid} {meta.version} to the pack…")
         pack = self.packs.get(pack_id)
