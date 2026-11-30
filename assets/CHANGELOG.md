@@ -1,5 +1,14 @@
 # Change Log
 
+## 0.9.0 (2026-11-29)
+
+- Adding a mod offers the mods it requires. Turned-off requirements come back on, and missing ones are downloaded when you agree. Removing, disabling or enabling a mod warns about the mods that depend on it.
+- **Mod Details** shows the dependencies a mod declares.
+- Co-op's bundled Player Model is installed as its own mod, so it can be updated separately.
+- VR packs work with UUVR and HelmVR, which are added and removed together. BepInEx patchers are reset with the pack.
+- GitHub prereleases are shown, and can optionally be offered as mod updates.
+- The catalog now lists 153 mods, up from 140, including Throwing Hooks, Terra Incognita, HelmVR, Vittles, Base Camp, Throwable Ropes, Merchant Landholdings, San Juan, Message in a Bottle, Voyage Recorder and Sailor's Keepsakes. Shattered Seas Small now comes from its standalone repository. Dizzy Calendar is gone.
+
 ## 0.8.0 (2026-11-10)
 
 - Mod versions keep their full text, such as `2.3.0F-4.1` or `0.9.6-beta1`, so two builds with the same numbers are downloaded and kept separately, and a beta no longer counts as its final release. Downloads you already have are still found.
