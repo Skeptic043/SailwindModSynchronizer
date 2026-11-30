@@ -873,9 +873,7 @@
     "guid": "com.skeptic043.sailwind.helmvr",
     "repo": "https://github.com/Skeptic043/Sailwind-HelmVR",
     "name": "HelmVR",
-    "plugin_folders": [
-      "HelmVR"
-    ]
+    "plugin_folders": ["HelmVR"]
   },
   {
     "guid": "com.dixiecapt.sailwind.vittles",
