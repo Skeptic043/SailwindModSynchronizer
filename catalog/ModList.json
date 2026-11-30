@@ -91,7 +91,7 @@
   },
   {
     "guid": "com.TheOriginOfAllEvil.riverSloop",
-    "repo": "https://github.com/TheOriginOfAllEvil/Shattered-Seas-Expansion",
+    "repo": "https://github.com/TheOriginOfAllEvil/Shroud-Small-Standalone",
     "name": "Shattered Seas Small",
     "plugin_folders": ["Shattered Seas Small"]
   },
@@ -868,5 +868,53 @@
     "repo": "https://github.com/FluffyJesus/Terra_Incognita",
     "name": "Terra Incognita",
     "plugin_folders": ["TerraIncognita"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.helmvr",
+    "repo": "https://github.com/Skeptic043/Sailwind-HelmVR",
+    "name": "HelmVR",
+    "plugin_folders": ["HelmVR"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.vittles",
+    "repo": "https://github.com/Dixiecapt/Vittles",
+    "name": "Vittles",
+    "plugin_folders": ["Vittles"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.basecamp",
+    "repo": "https://github.com/Dixiecapt/BaseCamp",
+    "name": "Base Camp",
+    "plugin_folders": ["BaseCamp"]
+  },
+  {
+    "guid": "com.nandbrew.throwableropes",
+    "repo": "https://github.com/NANDbrew/ThrowableRopes",
+    "name": "Throwable Ropes",
+    "plugin_folders": ["ThrowableRopes"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.farming",
+    "repo": "https://github.com/Dixiecapt/Merchant-Landholdings",
+    "name": "Merchant Landholdings",
+    "plugin_folders": ["SailwindFarming"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.martellotower",
+    "repo": "https://github.com/Dixiecapt/Tamarack-Island",
+    "name": "Tamarack Island & Dalkey Reef",
+    "plugin_folders": ["TamarackIsland"]
+  },
+  {
+    "guid": "sanjuan.ship",
+    "repo": "https://github.com/FluffyJesus/San_Juan",
+    "name": "San Juan",
+    "plugin_folders": ["SanJuanShip"]
+  },
+  {
+    "guid": "vikingdmike.treasurehunt",
+    "repo": "https://github.com/Viking-D-Mike/MessageInABottle",
+    "name": "Message in a Bottle",
+    "plugin_folders": ["TesoroMod"]
   }
 ]
