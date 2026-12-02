@@ -782,6 +782,43 @@ def test_settings_has_daily_catalog_refresh_checkbox(paths: AppPaths) -> None:
     app.processEvents()
 
 
+def test_settings_groups_options_into_tabs(paths: AppPaths) -> None:
+    app = QApplication.instance() or QApplication([])
+    dialog = SettingsDialog(AppConfig(), paths)
+    try:
+        tabs = dialog.tabs
+        titles = [tabs.tabText(index) for index in range(tabs.count())]
+        assert titles == ["General", "Updates", "Advanced"]
+
+        def tab_of(widget) -> str:
+            for index in range(tabs.count()):
+                page = tabs.widget(index)
+                if page.isAncestorOf(widget):
+                    return tabs.tabText(index)
+            return ""
+
+        expected = {
+            dialog.game_path: "General",
+            dialog.warn_missing: "General",
+            dialog.use_tray: "General",
+            dialog.start_at_sign_in: "General",
+            dialog.start_in_tray: "General",
+            dialog.check_updates: "Updates",
+            dialog.auto_scan: "Updates",
+            dialog.prerelease_updates: "Updates",
+            dialog.auto_refresh_catalog: "Updates",
+            dialog.token: "Updates",
+            dialog.create_token: "Updates",
+        }
+        assert {widget: tab_of(widget) for widget in expected} == expected
+        log_label = next(label for label in dialog.findChildren(QLabel) if label.text() == str(paths.log_file))
+        assert tab_of(log_label) == "Advanced"
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    app.processEvents()
+
+
 def test_settings_has_create_github_token_button(paths: AppPaths) -> None:
     from sailwind_mod_sync.constants import GITHUB_NEW_TOKEN_URL
 
