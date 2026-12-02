@@ -154,6 +154,22 @@ def test_layout_saved_before_the_panel_still_shows_it(window) -> None:
         fresh.deleteLater()
 
 
+def test_panel_button_stays_put_when_the_panel_opens(window) -> None:
+    app, win = window
+    win.resize(1200, 760)
+    win.show()
+    win.readme_toggle.setChecked(False)
+    app.processEvents()
+    closed = win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft())
+    tabs_right = win.tabs.tabBar().mapTo(win, win.tabs.tabBar().rect().topRight()).x()
+
+    win.readme_toggle.setChecked(True)
+    app.processEvents()
+    assert win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft()) == closed
+    assert win.readme_toggle.isVisible()
+    assert tabs_right < closed.x()
+
+
 def test_panel_hidden_last_time_comes_back_with_width(window) -> None:
     app, win = window
     win.resize(1200, 760)

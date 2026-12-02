@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QIcon, QPainter, QPalette, QPen, QPixmap, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QTabWidget,
     QTextBrowser,
     QToolButton,
     QVBoxLayout,
@@ -23,6 +24,9 @@ SELECT_DELAY_MS = 300
 RESIZE_DELAY_MS = 150
 # Room left beside the text for the document margin and the vertical scroll bar.
 IMAGE_SIDE_ROOM = 40
+PANEL_BUTTON_SIZE = 23
+# Gap between the panel button and the window's right edge.
+CORNER_MARGIN = 6
 
 TOKEN_MESSAGE = (
     "README previews use GitHub's API, which allows only 60 requests an hour without a token. "
@@ -36,10 +40,42 @@ def panel_toggle_button() -> QToolButton:
     button.setCheckable(True)
     button.setToolTip("Show/hide panel")
     button.setAccessibleName("Show/hide panel")
-    button.setIconSize(QSize(14, 14))
-    button.setFixedSize(QSize(20, 20))
+    button.setIconSize(QSize(16, 16))
+    button.setFixedSize(QSize(PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE))
     button.setIcon(_side_panel_icon(button.palette().color(QPalette.ColorRole.ButtonText)))
     return button
+
+
+def pin_panel_button(button: QToolButton, host: QWidget, tabs: QTabWidget) -> None:
+    """Keep the button at the window's right edge, level with the tabs, whether or not the panel is open."""
+    # The tab bar keeps the button's corner clear when the panel is hidden and the tabs reach the edge.
+    room = QWidget()
+    room.setFixedSize(PANEL_BUTTON_SIZE + CORNER_MARGIN, 1)
+    tabs.setCornerWidget(room, Qt.Corner.TopRightCorner)
+    button.setParent(host)
+    _CornerPin(button, host, tabs.tabBar())
+
+
+class _CornerPin(QObject):
+    def __init__(self, button: QToolButton, host: QWidget, tab_bar: QWidget) -> None:
+        super().__init__(button)
+        self._button = button
+        self._host = host
+        self._tab_bar = tab_bar
+        host.installEventFilter(self)
+        tab_bar.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
+            self._place()
+        return False
+
+    def _place(self) -> None:
+        button = self._button
+        bar_top = self._tab_bar.mapTo(self._host, QPoint(0, 0)).y()
+        top = bar_top + max(0, (self._tab_bar.height() - button.height()) // 2 - 1)
+        button.move(self._host.width() - CORNER_MARGIN - button.width(), top)
+        button.raise_()
 
 
 def _side_panel_icon(color) -> QIcon:
@@ -64,7 +100,6 @@ class ReadmePanel(QWidget):
     """Shows the selected mod's README beside the Pack and Catalog tabs."""
 
     settings_requested = Signal()
-    hide_requested = Signal()
 
     def __init__(
         self,
@@ -86,12 +121,11 @@ class ReadmePanel(QWidget):
         self.title = QLabel("README")
         self.title.setStyleSheet("font-weight: 600;")
         self.title.setWordWrap(True)
-        hide = QPushButton("Hide")
-        hide.setToolTip("Hide the README panel. Show it again with the panel button beside the tabs.")
-        hide.clicked.connect(self.hide_requested.emit)
+        self.title.setMinimumHeight(PANEL_BUTTON_SIZE + 2)
         header = QHBoxLayout()
         header.addWidget(self.title, 1)
-        header.addWidget(hide)
+        # Room for the panel button, which sits over this corner.
+        header.addSpacing(PANEL_BUTTON_SIZE + CORNER_MARGIN)
 
         self.token_row = QWidget()
         create = QPushButton("Create token")

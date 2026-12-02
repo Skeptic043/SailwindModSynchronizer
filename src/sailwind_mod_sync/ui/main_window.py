@@ -76,7 +76,7 @@ from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
 from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.progress_dialog import BusyDialog
-from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button
+from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button, pin_panel_button
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
 from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
 from sailwind_mod_sync.ui.tray import GameExitWatcher, tray_available
@@ -309,13 +309,6 @@ class MainWindow(QMainWindow):
             lambda: self.manager.config.token(),
         )
         self.readme_toggle = panel_toggle_button()
-        corner = QWidget()
-        corner_layout = QHBoxLayout(corner)
-        # Lift the button off the tab pane's edge and away from the window's side.
-        corner_layout.setContentsMargins(0, 0, 6, 4)
-        corner_layout.addWidget(self.readme_toggle)
-        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
-        self.readme_panel.hide_requested.connect(lambda: self.readme_toggle.setChecked(False))
         self.readme_panel.settings_requested.connect(self._open_settings)
         for table in (self.catalog_view.table, self.pack_view.table):
             table.currentCellChanged.connect(self._sync_readme)
@@ -333,6 +326,7 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([260, 600, 340])
         self.setCentralWidget(self.splitter)
+        pin_panel_button(self.readme_toggle, self, self.tabs)
 
         settings_action = self.menuBar().addAction("Settings")
         settings_action.triggered.connect(self._open_settings)
