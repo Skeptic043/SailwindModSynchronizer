@@ -92,7 +92,7 @@ def test_tray_quit_closes_for_real_once(window, monkeypatch) -> None:
     monkeypatch.setattr("sailwind_mod_sync.ui.main_window.save_window_state", lambda *a, **k: saved.append(True))
     monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
     try:
-        win._quit_from_tray()
+        win._quit()
         assert saved == [True]
         assert quits == [True]
         assert not win.isVisible()

@@ -339,8 +339,32 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([260, 600, 340])
         self.setCentralWidget(self.splitter)
 
-        settings_action = self.menuBar().addAction("Settings")
+        file_menu = self.menuBar().addMenu("File")
+        settings_action = file_menu.addAction("Settings…")
+        settings_action.setShortcut("Ctrl+,")
         settings_action.triggered.connect(self._open_settings)
+        file_menu.addSeparator()
+        import_mod_action = file_menu.addAction("Import mod file…")
+        import_mod_action.triggered.connect(self._import_local_mod)
+        import_game_action = file_menu.addAction("Import game plugins")
+        import_game_action.setStatusTip("Create a ModPack from plugins currently in the game BepInEx folder")
+        import_game_action.triggered.connect(self._import_game_plugins)
+        self.export_logs_action = file_menu.addAction("Export Logs…")
+        self.export_logs_action.setStatusTip("Save available BepInEx, Unity Player and manager logs as a ZIP")
+        self.export_logs_action.triggered.connect(self._export_logs)
+        file_menu.addSeparator()
+        quit_action = file_menu.addAction("Quit")
+        quit_action.setShortcut("Ctrl+Q")
+        quit_action.triggered.connect(self._quit)
+        view_menu = self.menuBar().addMenu("View")
+        readme_action = view_menu.addAction("README panel")
+        readme_action.setCheckable(True)
+        readme_action.toggled.connect(self.readme_toggle.setChecked)
+        self.readme_toggle.toggled.connect(readme_action.setChecked)
+        columns_menu = view_menu.addMenu("Columns")
+        for title, view in (("Pack", self.pack_view), ("Catalog", self.catalog_view)):
+            submenu = columns_menu.addMenu(title)
+            submenu.aboutToShow.connect(lambda menu=submenu, layout=view.columns: (menu.clear(), layout.fill_menu(menu)))
         backup_menu = self.menuBar().addMenu("Backup")
         self.backup_action = backup_menu.addAction("Backup BepInEx")
         self.backup_action.setStatusTip(
@@ -361,16 +385,10 @@ class MainWindow(QMainWindow):
             "Replace current Sailwind saves from a backup zip (backs up existing saves first)"
         )
         self.restore_saves_action.triggered.connect(self._restore_saves)
-        backup_menu.addSeparator()
-        import_game_action = backup_menu.addAction("Import game plugins")
-        import_game_action.setStatusTip("Create a ModPack from plugins currently in the game BepInEx folder")
-        import_game_action.triggered.connect(self._import_game_plugins)
         downloads_menu = self.menuBar().addMenu("Tools")
         manage_downloads = downloads_menu.addAction("Manage downloads…")
         manage_downloads.setStatusTip("Open cached mod downloads")
         manage_downloads.triggered.connect(self._open_downloads)
-        import_mod_action = downloads_menu.addAction("Import mod file…")
-        import_mod_action.triggered.connect(self._import_local_mod)
         scan_action = downloads_menu.addAction("Check for mod updates")
         scan_action.setStatusTip("Check GitHub and GitLab for newer catalog versions")
         scan_action.triggered.connect(self._scan_updates)
@@ -387,10 +405,6 @@ class MainWindow(QMainWindow):
         self.open_profile_log_action = downloads_menu.addAction("Open Latest Log")
         self.open_profile_log_action.triggered.connect(self._open_profile_log)
         self.open_profile_log_action.setStatusTip("Open the selected ModPack's BepInEx log in your default application")
-        downloads_menu.addSeparator()
-        self.export_logs_action = downloads_menu.addAction("Export Logs…")
-        self.export_logs_action.setStatusTip("Save available BepInEx, Unity Player and manager logs as a ZIP")
-        self.export_logs_action.triggered.connect(self._export_logs)
         self._profile_open_actions = [
             self.open_profile_plugins_action, self.open_profile_config_action, self.open_profile_log_action,
         ]
@@ -497,7 +511,7 @@ class MainWindow(QMainWindow):
             tray.setToolTip(APP_NAME)
             menu = QMenu(self)
             menu.addAction("Show").triggered.connect(self._show_from_tray)
-            menu.addAction("Quit").triggered.connect(self._quit_from_tray)
+            menu.addAction("Quit").triggered.connect(self._quit)
             tray.setContextMenu(menu)
             tray.activated.connect(self._on_tray_activated)
             tray.show()
@@ -533,7 +547,7 @@ class MainWindow(QMainWindow):
         self.show()
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
 
-    def _quit_from_tray(self) -> None:
+    def _quit(self) -> None:
         self._quitting = True
         if self.close():
             QApplication.quit()
