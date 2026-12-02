@@ -33,7 +33,7 @@ Settings, the mod library and ModPack folders live in `%LOCALAPPDATA%\SailwindMo
 
 - **Windows protected your PC:** the exe is signed, but not yet with a publicly trusted certificate. Click **More info**, then **Run anyway**.
 - **Mods do not load:** **Tools → Open Latest Log** opens the selected pack's BepInEx log, and **Tools → Open Plugins Folder** shows what the pack installed. On Linux, see the [Linux and Steam Deck guide](docs/linux.md).
-- **Reporting a problem:** **Tools → Export Logs…** saves the selected pack's logs as a ZIP, with personal details removed, to attach to an issue.
+- **Reporting a problem:** **File → Export Logs…** saves the selected pack's logs as a ZIP, with personal details removed, to attach to an issue.
 
 ## How it works
 
