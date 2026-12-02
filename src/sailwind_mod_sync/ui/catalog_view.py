@@ -20,6 +20,7 @@ from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
 from sailwind_mod_sync.ui.links import repo_button
 from sailwind_mod_sync.ui.tables import (
+    ColumnLayout,
     enable_column_resize,
     enable_column_sort,
     latest_text,
@@ -68,6 +69,7 @@ class CatalogView(QWidget):
         self.table.setHorizontalHeaderLabels(["Name", "Source", "GUID", "Latest", "Status", ""])
         enable_column_resize(self.table, [180, 170, 240, 90, 140, 260])
         enable_column_sort(self.table, default_column=NAME_COLUMN)
+        self.columns = ColumnLayout(self.table, locked={NAME_COLUMN, ACTIONS_COLUMN})
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setToolTip("Double-click a mod for details")

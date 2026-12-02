@@ -29,6 +29,32 @@ def save_window_state(
     storage.sync()
 
 
+def save_table_columns(
+    columns: dict[str, Any],
+    *,
+    paths: Any | None = None,
+    settings: QSettings | None = None,
+) -> None:
+    """Save each named ``ColumnLayout``'s column order, visibility, widths and sort order."""
+    storage = settings if settings is not None else _settings(paths)
+    for name, layout in columns.items():
+        header, sort = layout.save_state()
+        storage.setValue(f"{name}_columns", header)
+        storage.setValue(f"{name}_sort", sort)
+    storage.sync()
+
+
+def restore_table_columns(
+    columns: dict[str, Any],
+    *,
+    paths: Any | None = None,
+    settings: QSettings | None = None,
+) -> None:
+    storage = settings if settings is not None else _settings(paths)
+    for name, layout in columns.items():
+        layout.restore_state(storage.value(f"{name}_columns"), storage.value(f"{name}_sort"))
+
+
 def _wants_maximized(storage: QSettings) -> bool:
     value = storage.value("maximized")
     if value is True:

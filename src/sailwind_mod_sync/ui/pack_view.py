@@ -24,10 +24,12 @@ from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
 from sailwind_mod_sync.ui.links import open_web_url
 from sailwind_mod_sync.ui.tables import (
+    ColumnLayout,
     enable_column_resize,
     enable_column_sort,
     latest_text,
     sortable_item,
+    sort_columns,
     sorting_paused,
     version_sort_key,
 )
@@ -92,6 +94,7 @@ class PackView(QWidget):
         self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", ""])
         enable_column_resize(self.table, [48, 180, 220, 140, 110, 220])
         enable_column_sort(self.table, default_column=1)
+        self.columns = ColumnLayout(self.table, locked={0, 1, 5})
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -281,9 +284,9 @@ class PackView(QWidget):
         self._refresh_enabled_header()
 
     def _enabled_sorting_paused(self):
-        # Enabled changes cannot affect sorting by another column. Avoid
-        # toggling table sorting (and its layout) for those ordinary clicks.
-        return sorting_paused(self.table) if self.table.horizontalHeader().sortIndicatorSection() == 0 else nullcontext()
+        # Enabled changes only affect the order when On is one of the sort
+        # columns. Skip re-sorting (and its layout) for the ordinary case.
+        return sorting_paused(self.table) if 0 in sort_columns(self.table) else nullcontext()
 
     def mod_checkbox(self, guid: str) -> QCheckBox | None:
         for row in range(self.table.rowCount()):
