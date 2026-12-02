@@ -32,7 +32,7 @@ def process_image_name(pid: int) -> str | None:
     if not process:
         return None
     try:
-        size = wintypes.DWORD(264)
+        size = wintypes.DWORD(32768)
         buf = ctypes.create_unicode_buffer(size.value)
         if kernel32.QueryFullProcessImageNameW(process, 0, buf, ctypes.byref(size)):
             return os.path.basename(buf.value)
@@ -63,6 +63,33 @@ def sailwind_window_hwnd(
 ) -> int | None:
     """HWND of a visible Sailwind.exe window, or None when none is on screen."""
     return window_hwnd_for_image(GAME_EXE_NAME, min_width=min_width, min_height=min_height)
+
+
+def game_process_running() -> bool:
+    """True while a Sailwind.exe process exists, whether or not its window is showing.
+
+    Unlike the window probes above, this stays true while the game is minimized,
+    so it can tell when the game has really closed.
+    """
+    if os.name != "nt":
+        return linux_game_process_running(min_age=0.0)
+    psapi = ctypes.windll.psapi
+    count = 4096
+    while True:
+        pids = (wintypes.DWORD * count)()
+        used = wintypes.DWORD()
+        if not psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(used)):
+            return False
+        found = used.value // ctypes.sizeof(wintypes.DWORD)
+        if found < count:
+            break
+        count *= 2
+    target = GAME_EXE_NAME.lower()
+    for index in range(found):
+        name = process_image_name(int(pids[index]))
+        if name and name.lower() == target:
+            return True
+    return False
 
 
 LINUX_PROC = Path("/proc")
