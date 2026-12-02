@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 
+from sailwind_mod_sync.autostart import started_in_tray
 from sailwind_mod_sync.constants import APP_NAME, APP_VERSION
 from sailwind_mod_sync.manager import Manager
 from sailwind_mod_sync.resources import icon_path
@@ -36,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(manager)
     if icon_file is not None:
         window.setWindowIcon(QIcon(str(icon_file)))
-    window.show()
+    window.show_at_launch(tray=started_in_tray(argv or sys.argv))
     try:
         return app.exec()
     finally:

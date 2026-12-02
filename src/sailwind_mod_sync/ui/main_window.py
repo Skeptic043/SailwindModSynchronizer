@@ -433,6 +433,12 @@ class MainWindow(QMainWindow):
             self._tray.hide()
         super().closeEvent(event)
 
+    def show_at_launch(self, *, tray: bool) -> None:
+        """Show the window, or leave it in the tray for a sign-in start when the tray is on."""
+        if tray and self._tray is not None:
+            return
+        self.show()
+
     def _tray_enabled(self) -> bool:
         return self.manager.config.use_tray and tray_available()
 
@@ -607,6 +613,10 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             dialog.apply_to(self.manager.config)
             self.manager.save_config()
+            try:
+                dialog.apply_startup()
+            except OSError as exc:
+                QMessageBox.warning(self, "Start when I sign in", f"Could not change the startup setting: {exc}")
             self.manager.reload_http()
             self._reload_views()
             self._apply_tray_setting()
