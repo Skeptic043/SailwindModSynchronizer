@@ -239,6 +239,13 @@ class CatalogView(QWidget):
             return ""
         return str(item.data(_SOURCE_KEY_ROLE) or "")
 
+    def selected_mod(self) -> tuple[str, str] | None:
+        """(name, repository) of the selected row."""
+        entry = self._entry_at_row(self.table.currentRow())
+        if entry is None:
+            return None
+        return entry.name or entry.primary_guid, entry.repo
+
     def _entry_at_row(self, row: int) -> CatalogEntry | None:
         return self._entries_by_key.get(self._key_at_row(row))
 

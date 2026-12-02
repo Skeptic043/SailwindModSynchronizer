@@ -114,6 +114,16 @@ class PackView(QWidget):
         layout.addLayout(header)
         layout.addWidget(self.table)
 
+    def selected_mod(self) -> tuple[str, str] | None:
+        """(name, repository) of the selected row."""
+        row = self.table.currentRow()
+        name_item = self.table.item(row, 1)
+        guid_item = self.table.item(row, 2)
+        if name_item is None or guid_item is None:
+            return None
+        repo = self._row_state.get(guid_item.text(), ("",))[0]
+        return name_item.text(), repo
+
     def set_pack(
         self,
         pack: ModPack | None,
