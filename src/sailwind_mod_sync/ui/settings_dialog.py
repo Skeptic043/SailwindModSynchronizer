@@ -119,6 +119,12 @@ class SettingsDialog(QDialog):
         )
         self.prerelease_updates.setChecked(config.prerelease_updates)
         updates.addRow("", self.prerelease_updates)
+        self.update_all_packs = QCheckBox("Update all updates every pack")
+        self.update_all_packs.setToolTip(
+            "When on, Update all updates the mods in every pack, not just the selected one."
+        )
+        self.update_all_packs.setChecked(config.update_all_packs)
+        updates.addRow("", self.update_all_packs)
         self.auto_refresh_catalog = QCheckBox("Refresh the catalog once a day")
         self.auto_refresh_catalog.setToolTip(
             "Downloads the ModVersionChecker and Sailwind Mod Synchronizer catalogs in the background "
@@ -236,6 +242,7 @@ class SettingsDialog(QDialog):
         config.check_for_updates = self.check_updates.isChecked()
         config.auto_scan_mods = self.auto_scan.isChecked()
         config.prerelease_updates = self.prerelease_updates.isChecked()
+        config.update_all_packs = self.update_all_packs.isChecked()
         config.auto_refresh_catalog = self.auto_refresh_catalog.isChecked()
         if self.use_tray.isEnabled():
             config.use_tray = self.use_tray.isChecked()

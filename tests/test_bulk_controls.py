@@ -977,6 +977,38 @@ def test_update_all_updates_pack_mods_and_reports_failures(window, manager, monk
     assert window.statusBar().currentMessage() == "Updated 1 mod(s), 1 could not be updated"
 
 
+def test_update_all_can_update_every_pack(window, manager, monkeypatch):
+    app, window = window
+    shown = manager.packs.get(manager.config.last_pack_id)
+    other = manager.packs.create("Other")
+    manager.packs.upsert_mod(other.id, PinnedMod(guid="example.test", version="0.9.0"))
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_update_mods(pack_id, guids, progress=None, **kwargs):
+        calls.append((pack_id, list(guids)))
+        return [], [f"{guid}: No GitHub release" for guid in guids]
+
+    warnings: list[str] = []
+    monkeypatch.setattr(manager, "update_mods", fake_update_mods)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: warnings.append(box.detailedText()) or 0)
+
+    window._reload_views()
+    assert window.current_pack_id() == shown.id
+    assert not window.pack_view.update_all.isVisibleTo(window)
+
+    manager.config.update_all_packs = True
+    window._reload_views()
+    assert window.pack_view.update_all.isVisibleTo(window)
+    assert window.pack_view.update_all.toolTip() == (
+        "Update 1 mod(s) in other packs to the latest version from their source"
+    )
+    window.pack_view.update_all.click()
+    assert _pump_until(app, lambda: not window._busy, timeout=5)
+
+    assert calls == [(other.id, ["example.test"])]
+    assert warnings == ["Other: example.test: No GitHub release"]
+
+
 def test_update_all_names_the_running_update_scan(window, manager):
     app, window = window
     window._mod_scan_running = True
