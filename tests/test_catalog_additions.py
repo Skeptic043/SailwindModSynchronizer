@@ -1081,6 +1081,15 @@ RELEASE_LAYOUTS = [
             "manifest.json",
         ),
     ),
+    (
+        "FluffyJesus/Breathing-lateens",
+        "com.breathinglateens.sailwind",
+        "1.0.1",
+        "BreathingLateens.zip",
+        (
+            "BreathingLateens/BreathingLateens.dll",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {

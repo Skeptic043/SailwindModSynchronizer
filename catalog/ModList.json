@@ -922,5 +922,11 @@
     "repo": "https://github.com/DiamondMiner99/sailwind-handoverhand",
     "name": "Sailwind Hand Over Hand",
     "plugin_folders": ["SailwindHandOverHand"]
+  },
+  {
+    "guid": "com.breathinglateens.sailwind",
+    "repo": "https://github.com/FluffyJesus/Breathing-lateens",
+    "name": "Breathing Lateens",
+    "plugin_folders": ["BreathingLateens"]
   }
 ]
