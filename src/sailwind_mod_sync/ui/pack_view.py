@@ -124,6 +124,28 @@ class PackView(QWidget):
         repo = self._row_state.get(guid_item.text(), ("",))[0]
         return name_item.text(), repo
 
+    def reveal_mod(self, guid: str) -> bool:
+        """Select ``guid``'s row, clearing a filter that hides it."""
+        row = self._row_for_guid(guid)
+        if row < 0:
+            return False
+        if self.table.isRowHidden(row):
+            self._filter.clear()
+        self.table.setCurrentCell(row, 1)
+        self.table.scrollToItem(self.table.item(row, 1))
+        return True
+
+    def _row_for_guid(self, guid: str) -> int:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 2)
+            if item is not None and item.text() == guid:
+                return row
+        return -1
+
+    def _current_guid(self) -> str:
+        item = self.table.item(self.table.currentRow(), 2)
+        return item.text() if item is not None else ""
+
     def set_pack(
         self,
         pack: ModPack | None,
@@ -136,6 +158,8 @@ class PackView(QWidget):
     ) -> None:
         """Show ``pack``; with ``prereleases``, newer prereleases count as updates."""
         pack_id = pack.id if pack else None
+        # Rows are refilled in place, so keep the selected mod selected rather than its row number.
+        keep = self._current_guid() if self._shown_pack_id == pack_id else ""
         if self._shown_pack_id != pack_id:
             self._filter.clear()
             self._progress_timer.stop()
@@ -246,6 +270,9 @@ class PackView(QWidget):
                 self.table.setCellWidget(index, 5, actions)
         self._apply_action_state()
         self._apply_filter()
+        row = self._row_for_guid(keep) if keep else -1
+        if row >= 0 and row != self.table.currentRow():
+            self.table.setCurrentCell(row, max(self.table.currentColumn(), 1))
 
     def _apply_filter(self) -> None:
         query = self._filter.text().strip().casefold()

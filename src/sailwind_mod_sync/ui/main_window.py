@@ -2031,6 +2031,7 @@ class MainWindow(QMainWindow):
         self._reload_views()
         if not imported:
             return
+        self.pack_view.reveal_mod(imported[-1].guid)
         previous = before or {}
         self.statusBar().showMessage("; ".join(_import_summary(item, previous.get(item.guid)) for item in imported))
         # Mods new to the pack that the catalog recognized get the same check as adding them from the catalog.
