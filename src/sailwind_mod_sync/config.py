@@ -13,6 +13,7 @@ class AppConfig:
     game_path: str = ""
     github_token: str = ""
     last_pack_id: str = ""
+    installed_pack_id: str = ""
     warn_missing_mods: bool = True
     warn_proton_launch_option: bool = True
     check_for_updates: bool = True
@@ -46,6 +47,7 @@ def load_config(paths: AppPaths) -> AppConfig:
         game_path=str(data.get("game_path") or ""),
         github_token=str(data.get("github_token") or ""),
         last_pack_id=str(data.get("last_pack_id") or ""),
+        installed_pack_id=str(data.get("installed_pack_id") or ""),
         warn_missing_mods=_as_bool(data.get("warn_missing_mods"), True),
         warn_proton_launch_option=_as_bool(data.get("warn_proton_launch_option"), True),
         check_for_updates=_as_bool(data.get("check_for_updates"), True),

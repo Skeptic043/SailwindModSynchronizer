@@ -28,15 +28,19 @@ def install_doorstop(
     write_doorstop_config(game_dir, preloader, dll_search_path=dll_search_path)
 
 
-def write_doorstop_config(
-    game_dir: Path,
+def pack_preloader(instance_dir: Path) -> Path:
+    """Where a pack's BepInEx preloader lives, matching ensure_instance_bepinex."""
+    return instance_dir / "BepInEx" / "core" / "BepInEx.Preloader.dll"
+
+
+def doorstop_config_text(
     preloader: Path | None = None,
     dll_search_path: Path | None = None,
     enabled: bool = True,
-) -> None:
+) -> str:
     target = str(preloader) if preloader else r"BepInEx\core\BepInEx.Preloader.dll"
     override = str(dll_search_path) if dll_search_path is not None else ""
-    content = (
+    return (
         "[General]\n"
         f"enabled = {'true' if enabled else 'false'}\n"
         f"target_assembly = {target}\n"
@@ -47,4 +51,18 @@ def write_doorstop_config(
         f"dll_search_path_override = {override}\n"
         "debug_enabled = false\n"
     )
+
+
+def write_doorstop_config(
+    game_dir: Path,
+    preloader: Path | None = None,
+    dll_search_path: Path | None = None,
+    enabled: bool = True,
+) -> None:
+    content = doorstop_config_text(preloader, dll_search_path, enabled)
     (game_dir / DOORSTOP_CONFIG).write_text(content, encoding="utf-8")
+
+
+def read_doorstop_config(game_dir: Path) -> str:
+    path = game_dir / DOORSTOP_CONFIG
+    return path.read_text(encoding="utf-8") if path.exists() else ""
