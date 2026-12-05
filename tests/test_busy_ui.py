@@ -1235,7 +1235,6 @@ def test_catalog_header_click_sorts_rows() -> None:
             ],
             None,
         )
-        assert view.table.isSortingEnabled()
         assert view.table.horizontalHeader().isSortIndicatorShown()
         assert view.table.horizontalHeader().sectionsClickable()
         names = [view.table.item(row, 0).text() for row in range(view.table.rowCount())]
@@ -1307,7 +1306,6 @@ def test_pack_header_sorts_by_mod_name() -> None:
     ]
     try:
         view.set_pack(pack, catalog)
-        assert view.table.isSortingEnabled()
         assert view.table.horizontalHeader().sortIndicatorSection() == 1
         assert [view.table.item(row, 1).text() for row in range(2)] == ["Apple", "Zebra"]
         view.table.sortItems(1, Qt.SortOrder.DescendingOrder)

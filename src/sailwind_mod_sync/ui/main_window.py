@@ -82,7 +82,12 @@ from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
 from sailwind_mod_sync.ui.tray import GameExitWatcher, tray_available
 from sailwind_mod_sync.ui.update_dialog import OPEN, SKIP, UPDATE, UpdateDialog
 from sailwind_mod_sync.ui.version_dialog import SelectVersionDialog
-from sailwind_mod_sync.ui.window_state import restore_window_state, save_window_state
+from sailwind_mod_sync.ui.window_state import (
+    restore_table_columns,
+    restore_window_state,
+    save_table_columns,
+    save_window_state,
+)
 from sailwind_mod_sync.ui.workers import GuiCall, TaskBridge, run_background
 from sailwind_mod_sync.updater import (
     AppUpdate,
@@ -423,6 +428,16 @@ class MainWindow(QMainWindow):
         self._reload_packs()
         self._reload_views()
         restore_window_state(self, self.splitter, paths=self.manager.paths)
+        self._columns = {"pack": self.pack_view.columns, "catalog": self.catalog_view.columns}
+        restore_table_columns(self._columns, paths=self.manager.paths)
+        # Save column changes soon after they happen, not only on close: with
+        # the tray on, signing out of Windows can end the app without a close.
+        self._save_columns_timer = QTimer(self)
+        self._save_columns_timer.setSingleShot(True)
+        self._save_columns_timer.setInterval(500)
+        self._save_columns_timer.timeout.connect(self._save_columns)
+        for layout in self._columns.values():
+            layout.changed.connect(self._save_columns_timer.start)
         self.readme_toggle.setChecked(self.manager.config.show_readme)
         self.readme_panel.setVisible(self.manager.config.show_readme)
         self.readme_toggle.toggled.connect(self._set_readme_visible)
@@ -456,9 +471,14 @@ class MainWindow(QMainWindow):
         self._downloads._allow_close = True
         self._downloads.close()
         save_window_state(self, self.splitter, paths=self.manager.paths)
+        self._save_columns()
         if self._tray is not None:
             self._tray.hide()
         super().closeEvent(event)
+
+    def _save_columns(self) -> None:
+        self._save_columns_timer.stop()
+        save_table_columns(self._columns, paths=self.manager.paths)
 
     def show_at_launch(self, *, tray: bool) -> None:
         """Show the window, or leave it in the tray for a sign-in start when the tray is on."""
