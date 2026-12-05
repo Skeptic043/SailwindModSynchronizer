@@ -154,6 +154,62 @@ def test_layout_saved_before_the_panel_still_shows_it(window) -> None:
         fresh.deleteLater()
 
 
+def test_panel_button_stays_put_when_the_panel_opens(window) -> None:
+    app, win = window
+    win.resize(1200, 760)
+    win.show()
+    win.readme_toggle.setChecked(False)
+    app.processEvents()
+    closed = win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft())
+    tabs_right = win.tabs.tabBar().mapTo(win, win.tabs.tabBar().rect().topRight()).x()
+
+    win.readme_toggle.setChecked(True)
+    app.processEvents()
+    assert win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft()) == closed
+    assert win.readme_toggle.isVisible()
+    assert tabs_right < closed.x()
+
+
+def test_imported_mod_shows_its_readme_and_refills_keep_the_selected_mod(window, monkeypatch) -> None:
+    from sailwind_mod_sync.models import PinnedMod
+
+    app, win = window
+    pack_id = win.current_pack_id()
+
+    def pin(name: str) -> PinnedMod:
+        mod = PinnedMod(guid=f"com.example.{name}", version="1.0.0", repo=f"https://github.com/example/{name}")
+        win.manager.packs.upsert_mod(pack_id, mod)
+        return mod
+
+    def selected_repo() -> str:
+        return (win.pack_view.selected_mod() or ("", ""))[1]
+
+    pin("alpha")
+    pin("charlie")
+    win.tabs.setCurrentWidget(win.pack_view)
+    win._reload_views()
+    win.pack_view.table.sortItems(1)
+    table = win.pack_view.table
+    table.setCurrentCell(next(row for row in range(table.rowCount()) if table.item(row, 2).text().endswith("charlie")), 1)
+    assert selected_repo().endswith("charlie")
+    shown: list[str] = []
+    monkeypatch.setattr(win.readme_panel, "show_mod", lambda name, repo: shown.append(repo))
+    monkeypatch.setattr(win, "_offer_catalog_association", lambda *args, **kwargs: None)
+
+    before = win._pinned_versions(pack_id)
+    bravo = pin("bravo")
+    win._local_mods_imported([bravo], before)
+    app.processEvents()
+    assert selected_repo() == bravo.repo
+    assert shown[-1] == bravo.repo
+
+    # A mod sorted in above the selection moves its row, but the selection stays on the same mod.
+    pin("able")
+    win._reload_views()
+    assert selected_repo() == bravo.repo
+    assert shown[-1] == bravo.repo
+
+
 def test_panel_hidden_last_time_comes_back_with_width(window) -> None:
     app, win = window
     win.resize(1200, 760)
