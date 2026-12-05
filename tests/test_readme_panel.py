@@ -160,14 +160,21 @@ def test_panel_button_stays_put_when_the_panel_opens(window) -> None:
     win.show()
     win.readme_toggle.setChecked(False)
     app.processEvents()
-    closed = win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft())
+    def from_right_edge():
+        # Opening the panel can widen a window narrower than the panel needs, so the button
+        # is pinned to the window's right edge rather than to a fixed x.
+        corner = win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft())
+        return win.width() - corner.x(), corner.y()
+
+    closed = from_right_edge()
+    closed_x = win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft()).x()
     tabs_right = win.tabs.tabBar().mapTo(win, win.tabs.tabBar().rect().topRight()).x()
 
     win.readme_toggle.setChecked(True)
     app.processEvents()
-    assert win.readme_toggle.mapTo(win, win.readme_toggle.rect().topLeft()) == closed
+    assert from_right_edge() == closed
     assert win.readme_toggle.isVisible()
-    assert tabs_right < closed.x()
+    assert tabs_right < closed_x
 
 
 def test_imported_mod_shows_its_readme_and_refills_keep_the_selected_mod(window, monkeypatch) -> None:
