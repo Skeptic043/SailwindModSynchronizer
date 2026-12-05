@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sailwind_mod_sync import autostart
 from sailwind_mod_sync.config import AppConfig
 from sailwind_mod_sync.constants import GITHUB_NEW_TOKEN_URL
 from sailwind_mod_sync.game.proton import (
@@ -134,6 +135,22 @@ class SettingsDialog(QDialog):
             self.use_tray.setToolTip("This desktop has no system tray.")
         form.addRow("System tray", self.use_tray)
 
+        self._startup = autostart.read_startup()
+        self.start_at_sign_in = QCheckBox("Start when I sign in")
+        self.start_at_sign_in.setChecked(self._startup[0])
+        self.start_in_tray = QCheckBox("Start in the system tray")
+        self.start_in_tray.setChecked(self._startup[1])
+        if not autostart.supported():
+            self.start_at_sign_in.setEnabled(False)
+            self.start_at_sign_in.setToolTip("Only the installed app can start when you sign in.")
+        self.start_at_sign_in.toggled.connect(self._sync_start_in_tray)
+        self.use_tray.toggled.connect(self._sync_start_in_tray)
+        self._sync_start_in_tray()
+        startup_row = QVBoxLayout()
+        startup_row.addWidget(self.start_at_sign_in)
+        startup_row.addWidget(self.start_in_tray)
+        form.addRow("Startup", startup_row)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -148,6 +165,22 @@ class SettingsDialog(QDialog):
         layout.addWidget(hint)
         layout.addWidget(buttons)
         self.resize(640, 320)
+
+    def _sync_start_in_tray(self, _checked: bool = False) -> None:
+        self.start_in_tray.setEnabled(
+            self.start_at_sign_in.isEnabled()
+            and self.start_at_sign_in.isChecked()
+            and self.use_tray.isChecked()
+        )
+
+    def apply_startup(self) -> None:
+        """Write or remove the sign-in entry when it changed. Raises OSError when that fails."""
+        enabled = self.start_at_sign_in.isChecked()
+        tray = enabled and self.start_in_tray.isEnabled() and self.start_in_tray.isChecked()
+        if not self.start_at_sign_in.isEnabled() or (enabled, tray) == self._startup:
+            return
+        autostart.set_startup(enabled, tray=tray)
+        self._startup = (enabled, tray)
 
     def _toggle_token(self, checked: bool) -> None:
         mode = QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
