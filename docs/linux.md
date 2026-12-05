@@ -59,9 +59,9 @@ When you press **Play**, the app checks for this. If it's missing, it shows **On
   ```
 
   If Sailwind already has launch options, the app shows them combined, so nothing you had is lost.
-- **Set it in Proton instead…:** if you'd rather not touch launch options, the app can add the same setting (`winhttp = native,builtin`) to Sailwind's own Proton files. It explains exactly what changes before you agree, keeps a backup (`user.reg.sms-backup` next to the file), and only works while Sailwind is closed. You can undo it any time in **Settings → Proton → Remove Proton setting**. If Sailwind's Proton files are ever reset, you'll be asked again.
+- **Set it in Proton instead…:** if you'd rather not touch launch options, the app can add the same setting (`winhttp = native,builtin`) to Sailwind's own Proton files. It explains exactly what changes before you agree, keeps a backup (`user.reg.sms-backup` next to the file), and only works while Sailwind is closed. You can undo it any time in **Settings → Advanced → Proton → Remove Proton setting**. If Sailwind's Proton files are ever reset, you'll be asked again.
 
-Once either is set, the reminder doesn't appear again. You can also choose **Don't remind me again** in the dialog, and turn the reminder back on in **Settings → Proton**.
+Once either is set, the reminder doesn't appear again. You can also choose **Don't remind me again** in the dialog, and turn the reminder back on in **Settings → Advanced → Proton**.
 
 The setting only affects Sailwind, and it's harmless for the plain game: **Launch Vanilla** still starts Sailwind without mods.
 
@@ -91,7 +91,7 @@ Sailwind's own **Play** button in Steam uses whatever the app set up last: after
 ## Troubleshooting
 
 - **The app closes right away when started from Steam.** The library entry probably points at the `SailwindModSynchronizer` binary. Point it at `sailwind-mod-sync` instead.
-- **Sailwind starts, but no mods load.** Check that Sailwind has the launch option above, or that the Proton setting is on (**Settings → Proton** shows **Remove Proton setting** when it is). Then open the pack's log with **Tools → Open Latest Log**: if BepInEx ran, it lists every mod it loaded.
+- **Sailwind starts, but no mods load.** Check that Sailwind has the launch option above, or that the Proton setting is on (**Settings → Advanced → Proton** shows **Remove Proton setting** when it is). Then open the pack's log with **Tools → Open Latest Log**: if BepInEx ran, it lists every mod it loaded.
 - **The app says Sailwind wasn't found.** Start Sailwind from Steam once, then set the game folder in **Settings** if it still isn't detected.
 - **Asking for help.** **Tools → Export Logs…** saves the useful logs in a zip. Steam IDs, Steam names and your home folder are removed from the copies, so it's safe to share.
 

@@ -57,6 +57,7 @@ from sailwind_mod_sync.packs.dependencies import DependencyPlan
 from sailwind_mod_sync.packs.modpack import BulkRollbackError
 from sailwind_mod_sync.packs.plugin_files import FileConflict
 from sailwind_mod_sync.packs.share import DISCORD_MESSAGE_LIMIT, parse_share_text
+from sailwind_mod_sync.readme import fetch_readme_page
 from sailwind_mod_sync.ui.associate_dialog import AssociateCatalogDialog, AssociateTarget
 from sailwind_mod_sync.ui.catalog_view import CatalogView
 from sailwind_mod_sync.ui.downloads_window import DownloadsWindow
@@ -75,6 +76,7 @@ from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
 from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.progress_dialog import BusyDialog
+from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
 from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
 from sailwind_mod_sync.ui.tray import GameExitWatcher, tray_available
@@ -302,12 +304,34 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.pack_view, "Pack")
         self.tabs.addTab(self.catalog_view, "Catalog")
 
+        self.readme_panel = ReadmePanel(
+            lambda repo: fetch_readme_page(self.manager.http, repo),
+            lambda: self.manager.config.token(),
+        )
+        self.readme_toggle = panel_toggle_button()
+        corner = QWidget()
+        corner_layout = QHBoxLayout(corner)
+        # Lift the button off the tab pane's edge and away from the window's side.
+        corner_layout.setContentsMargins(0, 0, 6, 4)
+        corner_layout.addWidget(self.readme_toggle)
+        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        self.readme_panel.hide_requested.connect(lambda: self.readme_toggle.setChecked(False))
+        self.readme_panel.settings_requested.connect(self._open_settings)
+        for table in (self.catalog_view.table, self.pack_view.table):
+            table.currentCellChanged.connect(self._sync_readme)
+            # Filtering or switching packs refills rows in place without moving the current cell.
+            table.model().dataChanged.connect(self._sync_readme)
+        self.tabs.currentChanged.connect(self._sync_readme)
+
         self.splitter = QSplitter()
         self.splitter.addWidget(left)
         self.splitter.addWidget(self.tabs)
+        self.splitter.addWidget(self.readme_panel)
+        self.splitter.setCollapsible(2, False)
+        self.splitter.setStretchFactor(2, 0)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([280, 920])
+        self.splitter.setSizes([260, 600, 340])
         self.setCentralWidget(self.splitter)
 
         settings_action = self.menuBar().addAction("Settings")
@@ -399,6 +423,9 @@ class MainWindow(QMainWindow):
         self._reload_packs()
         self._reload_views()
         restore_window_state(self, self.splitter, paths=self.manager.paths)
+        self.readme_toggle.setChecked(self.manager.config.show_readme)
+        self.readme_panel.setVisible(self.manager.config.show_readme)
+        self.readme_toggle.toggled.connect(self._set_readme_visible)
         if not self.manager.catalog:
             self._refresh_catalog()
         else:
@@ -620,6 +647,22 @@ class MainWindow(QMainWindow):
             self.manager.reload_http()
             self._reload_views()
             self._apply_tray_setting()
+            self.readme_panel.refresh()
+
+    def _set_readme_visible(self, visible: bool) -> None:
+        self.readme_panel.setVisible(visible)
+        self.manager.config.show_readme = visible
+        self.manager.save_config()
+        if visible:
+            self._sync_readme()
+
+    def _sync_readme(self, *_args) -> None:
+        if self.readme_panel.isHidden():
+            return
+        view = self.tabs.currentWidget()
+        selected = view.selected_mod() if view in (self.catalog_view, self.pack_view) else None
+        name, repo = selected or ("", "")
+        self.readme_panel.show_mod(name, repo)
 
     def _show_changelog(self) -> None:
         ChangelogDialog(self).exec()

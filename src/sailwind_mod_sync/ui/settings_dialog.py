@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -78,15 +79,16 @@ class SettingsDialog(QDialog):
         log_layout.addWidget(log_label, 1)
         log_layout.addWidget(open_log)
 
-        form = QFormLayout()
-        form.addRow("Sailwind folder", game_row)
-        form.addRow("GitHub token", token_row)
-        form.addRow("Data folder", data_label)
-        form.addRow("Log file", log_row)
+        general = QFormLayout()
+        updates = QFormLayout()
+        advanced = QFormLayout()
+        general.addRow("Sailwind folder", game_row)
+        advanced.addRow("Data folder", data_label)
+        advanced.addRow("Log file", log_row)
 
         self.warn_missing = QCheckBox("Warn when starting a pack with missing mods")
         self.warn_missing.setChecked(config.warn_missing_mods)
-        form.addRow("Missing mods", self.warn_missing)
+        general.addRow("Missing mods", self.warn_missing)
         self.warn_launch_option = QCheckBox("Remind me when Sailwind's Steam launch options can't load mods")
         self.warn_launch_option.setChecked(config.warn_proton_launch_option)
         self.remove_proton_setting = QPushButton("Remove Proton setting")
@@ -97,10 +99,10 @@ class SettingsDialog(QDialog):
             proton_row.addWidget(self.warn_launch_option)
             if prefix_has_winhttp_override():
                 proton_row.addWidget(self.remove_proton_setting, 0, Qt.AlignmentFlag.AlignLeft)
-            form.addRow("Proton", proton_row)
+            advanced.addRow("Proton", proton_row)
         self.check_updates = QCheckBox("Check GitHub for Sailwind Mod Synchronizer updates")
         self.check_updates.setChecked(config.check_for_updates)
-        form.addRow("App updates", self.check_updates)
+        updates.addRow("App updates", self.check_updates)
         self.auto_scan = QCheckBox("Automatically check for mod updates")
         self.auto_scan.setToolTip(
             "Scans your catalog repositories for new releases after startup. "
@@ -109,21 +111,28 @@ class SettingsDialog(QDialog):
         self.auto_scan.setChecked(config.auto_scan_mods)
         self.auto_scan.setEnabled(bool(config.token()))
         self.token.textChanged.connect(self._sync_auto_scan_enabled)
-        form.addRow("Mod updates", self.auto_scan)
+        updates.addRow("Mod updates", self.auto_scan)
         self.prerelease_updates = QCheckBox("Include prereleases in mod updates")
         self.prerelease_updates.setToolTip(
             "Offer a mod's newer GitHub prereleases as updates, including in Update all. "
             "When off, prereleases can still be chosen from the version list."
         )
         self.prerelease_updates.setChecked(config.prerelease_updates)
-        form.addRow("", self.prerelease_updates)
+        updates.addRow("", self.prerelease_updates)
         self.auto_refresh_catalog = QCheckBox("Refresh the catalog once a day")
         self.auto_refresh_catalog.setToolTip(
             "Downloads the ModVersionChecker and Sailwind Mod Synchronizer catalogs in the background "
             "at startup and while the app stays open."
         )
         self.auto_refresh_catalog.setChecked(config.auto_refresh_catalog)
-        form.addRow("Catalog", self.auto_refresh_catalog)
+        updates.addRow("Catalog", self.auto_refresh_catalog)
+        updates.addRow("GitHub token", token_row)
+        hint = QLabel(
+            "A GitHub token is optional but recommended. Unauthenticated API calls are limited to 60/hour. "
+            "Create a classic token; no scopes are required for public repositories."
+        )
+        hint.setWordWrap(True)
+        updates.addRow("", hint)
         self.use_tray = QCheckBox("Close to tray (including when Sailwind is running)")
         if tray_available():
             self.use_tray.setChecked(config.use_tray)
@@ -133,7 +142,7 @@ class SettingsDialog(QDialog):
         else:
             self.use_tray.setEnabled(False)
             self.use_tray.setToolTip("This desktop has no system tray.")
-        form.addRow("System tray", self.use_tray)
+        general.addRow("System tray", self.use_tray)
 
         self._startup = autostart.read_startup()
         self.start_at_sign_in = QCheckBox("Start when I sign in")
@@ -149,20 +158,21 @@ class SettingsDialog(QDialog):
         startup_row = QVBoxLayout()
         startup_row.addWidget(self.start_at_sign_in)
         startup_row.addWidget(self.start_in_tray)
-        form.addRow("Startup", startup_row)
+        general.addRow("Startup", startup_row)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
+
+        self.tabs = QTabWidget()
+        for title, form in (("General", general), ("Updates", updates), ("Advanced", advanced)):
+            page = QWidget()
+            page.setLayout(form)
+            self.tabs.addTab(page, title)
+
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        hint = QLabel(
-            "A GitHub token is optional but recommended. Unauthenticated API calls are limited to 60/hour. "
-            "Create a classic token; no scopes are required for public repositories."
-        )
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        layout.addWidget(self.tabs)
         layout.addWidget(buttons)
         self.resize(640, 320)
 

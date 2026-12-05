@@ -20,6 +20,7 @@ class AppConfig:
     prerelease_updates: bool = False
     auto_refresh_catalog: bool = True
     use_tray: bool = False
+    show_readme: bool = True
     last_update_check: str = ""
     last_catalog_refresh: str = ""
     skipped_update_version: str = ""
@@ -51,6 +52,7 @@ def load_config(paths: AppPaths) -> AppConfig:
         prerelease_updates=_as_bool(data.get("prerelease_updates"), False),
         auto_refresh_catalog=_as_bool(data.get("auto_refresh_catalog"), True),
         use_tray=_as_bool(data.get("use_tray"), False),
+        show_readme=_as_bool(data.get("show_readme"), True),
         last_update_check=str(data.get("last_update_check") or ""),
         last_catalog_refresh=str(data.get("last_catalog_refresh") or ""),
         skipped_update_version=str(data.get("skipped_update_version") or ""),
