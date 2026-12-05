@@ -53,6 +53,15 @@ RELEASE_LAYOUTS = [
         ),
     ),
     (
+        "DiamondMiner99/sailwind-handoverhand",
+        "com.diamondminer99.handoverhand",
+        "v0.1.0",
+        "SailwindHandOverHand-v0.1.0.zip",
+        (
+            "BepInEx/plugins/SailwindHandOverHand/SailwindHandOverHand.dll",
+        ),
+    ),
+    (
         "DiamondMiner99/sailwind-playermodel",
         "com.diamondminer99.playermodel",
         "v0.1.5",
@@ -1070,6 +1079,15 @@ RELEASE_LAYOUTS = [
             "LICENSE",
             "README.md",
             "manifest.json",
+        ),
+    ),
+    (
+        "FluffyJesus/Breathing-lateens",
+        "com.breathinglateens.sailwind",
+        "1.0.1",
+        "BreathingLateens.zip",
+        (
+            "BreathingLateens/BreathingLateens.dll",
         ),
     ),
 ]

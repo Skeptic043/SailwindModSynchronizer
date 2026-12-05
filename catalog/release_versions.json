@@ -763,5 +763,15 @@
     "guid": "vikingdmike.treasurehunt",
     "repo": "https://github.com/Viking-D-Mike/MessageInABottle",
     "version": "v1.0.0"
+  },
+  {
+    "guid": "com.diamondminer99.handoverhand",
+    "repo": "https://github.com/DiamondMiner99/sailwind-handoverhand",
+    "version": "v0.1.0"
+  },
+  {
+    "guid": "com.breathinglateens.sailwind",
+    "repo": "https://github.com/FluffyJesus/Breathing-lateens",
+    "version": "1.0.1"
   }
 ]
