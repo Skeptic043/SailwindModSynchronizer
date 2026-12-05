@@ -900,15 +900,12 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
         download_items = [action.text().replace("&", "") for action in downloads_menu.actions()]
         assert download_items == [
             "Manage downloads…",
-            "Import mod file…",
             "Check for mod updates",
             "",
             "Open AppData",
             "Open Plugins Folder",
             "Open Config Folder",
             "Open Latest Log",
-            "",
-            "Export Logs…",
             "",
             "Hidden Mods",
             "",
@@ -924,6 +921,76 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
         window._open_downloads()
         assert window._downloads.isVisible()
         window._downloads.hide()
+    finally:
+        window.close()
+        window.deleteLater()
+        manager.close()
+    app.processEvents()
+
+
+def test_file_and_view_menus(paths: AppPaths, monkeypatch) -> None:
+    from sailwind_mod_sync.http_util import HttpClient
+    from sailwind_mod_sync.manager import Manager
+    from sailwind_mod_sync.ui.main_window import MainWindow
+
+    class _NoHttp(HttpClient):
+        def __init__(self) -> None:
+            self.token = ""
+            self._owns_client = False
+            self._client = None
+
+        def close(self) -> None:
+            return None
+
+    app = QApplication.instance() or QApplication([])
+    manager = Manager(paths=paths, config=AppConfig(check_for_updates=False, show_readme=True), http=_NoHttp())
+    manager.catalog = [_catalog_entry()]
+    window = MainWindow(manager)
+    quits: list[bool] = []
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
+    try:
+        menus = {
+            action.menu().title().replace("&", ""): action.menu()
+            for action in window.menuBar().actions()
+            if action.menu()
+        }
+        assert list(menus) == ["File", "View", "Backup", "Tools", "Help"]
+        file_items = [action.text().replace("&", "") for action in menus["File"].actions()]
+        assert file_items == [
+            "Settings…",
+            "",
+            "Import mod file…",
+            "Import game plugins",
+            "Export Logs…",
+            "",
+            "Quit",
+        ]
+
+        readme = next(action for action in menus["View"].actions() if action.text() == "README panel")
+        assert readme.isChecked()
+        readme.setChecked(False)
+        assert not window.readme_toggle.isChecked()
+        window.readme_toggle.setChecked(True)
+        assert readme.isChecked()
+
+        columns = next(action.menu() for action in menus["View"].actions() if action.text() == "Columns")
+        pack_columns = next(action.menu() for action in columns.actions() if action.text() == "Pack")
+        pack_columns.aboutToShow.emit()
+        guid = next(action for action in pack_columns.actions() if action.text() == "GUID")
+        guid.trigger()
+        assert window.pack_view.table.isColumnHidden(2)
+        pack_columns.aboutToShow.emit()
+        assert [action.text() for action in pack_columns.actions()].count("GUID") == 1
+
+        window.show()
+        quit_action = next(action for action in menus["File"].actions() if action.text() == "Quit")
+        window._bulk_pack_id = "busy"
+        quit_action.trigger()
+        assert quits == [] and window.isVisible()
+        window._bulk_pack_id = None
+        quit_action.trigger()
+        assert quits == [True]
+        assert not window.isVisible()
     finally:
         window.close()
         window.deleteLater()

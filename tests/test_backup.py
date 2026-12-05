@@ -179,7 +179,6 @@ def test_backup_commands_are_under_backup_menu(paths: AppPaths) -> None:
             "Restore BepInEx",
             "Backup saves",
             "Restore saves",
-            "Import game plugins",
         ]
         top_level = [action.text().replace("&", "") for action in window.menuBar().actions()]
         assert "Backup BepInEx" not in top_level

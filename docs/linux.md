@@ -93,7 +93,7 @@ Sailwind's own **Play** button in Steam uses whatever the app set up last: after
 - **The app closes right away when started from Steam.** The library entry probably points at the `SailwindModSynchronizer` binary. Point it at `sailwind-mod-sync` instead.
 - **Sailwind starts, but no mods load.** Check that Sailwind has the launch option above, or that the Proton setting is on (**Settings → Advanced → Proton** shows **Remove Proton setting** when it is). Then open the pack's log with **Tools → Open Latest Log**: if BepInEx ran, it lists every mod it loaded.
 - **The app says Sailwind wasn't found.** Start Sailwind from Steam once, then set the game folder in **Settings** if it still isn't detected.
-- **Asking for help.** **Tools → Export Logs…** saves the useful logs in a zip. Steam IDs, Steam names and your home folder are removed from the copies, so it's safe to share.
+- **Asking for help.** **File → Export Logs…** saves the useful logs in a zip. Steam IDs, Steam names and your home folder are removed from the copies, so it's safe to share.
 
 ## Known limitations
 
