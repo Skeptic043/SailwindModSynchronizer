@@ -1,5 +1,15 @@
 # Change Log
 
+## 0.10.0 (2026-12-05)
+
+- **Install Modpack to Basegame**: pin one pack so starting Sailwind from Steam loads it. Use the blue **Install to Basegame** button or a pack's right-click menu. **Launch Vanilla** becomes **Launch Installed Pack**, and **Play** names the selected pack. On Linux, Sailwind needs the launch option `WINEDLLOVERRIDES="winhttp=n,b" %command%`.
+- A **README panel** beside the Pack and Catalog tabs shows the selected mod's README. **Expand** shows it in place of the tabs. On small screens such as the Steam Deck, it opens expanded instead of widening the window.
+- The app can close to the system tray, including while Sailwind is running, and can start when you sign in, optionally in the tray.
+- New **File** and **View** menus. Settings are grouped into **General**, **Updates** and **Advanced** tabs.
+- Pack and Catalog columns can be hidden, moved and resized, and you can sort by more than one column.
+- A setting lets **Update all** update every pack, not just the selected one.
+- The catalog now lists 155 mods, adding Sailwind Hand Over Hand and Breathing Lateens.
+
 ## 0.9.0 (2026-11-29)
 
 - Adding a mod offers the mods it requires. Turned-off requirements come back on, and missing ones are downloaded when you agree. Removing, disabling or enabling a mod warns about the mods that depend on it.
