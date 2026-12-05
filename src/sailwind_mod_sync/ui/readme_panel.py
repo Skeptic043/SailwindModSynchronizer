@@ -122,8 +122,17 @@ class ReadmePanel(QWidget):
         self.title.setStyleSheet("font-weight: 600;")
         self.title.setWordWrap(True)
         self.title.setMinimumHeight(PANEL_BUTTON_SIZE + 2)
+        # Lets the README take the Pack and Catalog area, for reading on small screens.
+        self.expand_button = QToolButton()
+        self.expand_button.setCheckable(True)
+        self.expand_button.setText("Expand")
+        self.expand_button.setToolTip("Show the README in place of the Pack and Catalog tabs")
+        self.expand_button.toggled.connect(
+            lambda expanded: self.expand_button.setText("Collapse" if expanded else "Expand")
+        )
         header = QHBoxLayout()
         header.addWidget(self.title, 1)
+        header.addWidget(self.expand_button, 0, Qt.AlignmentFlag.AlignVCenter)
         # Room for the panel button, which sits over this corner.
         header.addSpacing(PANEL_BUTTON_SIZE + CORNER_MARGIN)
 

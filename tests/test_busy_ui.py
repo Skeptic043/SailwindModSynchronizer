@@ -945,6 +945,8 @@ def test_file_and_view_menus(paths: AppPaths, monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
     manager = Manager(paths=paths, config=AppConfig(check_for_updates=False, show_readme=True), http=_NoHttp())
     manager.catalog = [_catalog_entry()]
+    # The offscreen screen is narrow; check the menus as on a desktop, with the README beside the tabs.
+    monkeypatch.setattr(MainWindow, "_readme_fits", lambda self: True)
     window = MainWindow(manager)
     quits: list[bool] = []
     monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))

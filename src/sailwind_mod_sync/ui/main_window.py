@@ -446,9 +446,13 @@ class MainWindow(QMainWindow):
         self._save_columns_timer.timeout.connect(self._save_columns)
         for layout in self._columns.values():
             layout.changed.connect(self._save_columns_timer.start)
-        self.readme_toggle.setChecked(self.manager.config.show_readme)
-        self.readme_panel.setVisible(self.manager.config.show_readme)
+        # On a screen too narrow for the README beside the tabs, start with the tabs; the README
+        # opens expanded from its button.
+        show_readme = self.manager.config.show_readme and self._readme_fits()
+        self.readme_toggle.setChecked(show_readme)
+        self.readme_panel.setVisible(show_readme)
         self.readme_toggle.toggled.connect(self._set_readme_visible)
+        self.readme_panel.expand_button.toggled.connect(self._set_readme_expanded)
         if not self.manager.catalog:
             self._refresh_catalog()
         else:
@@ -680,7 +684,37 @@ class MainWindow(QMainWindow):
             self._apply_tray_setting()
             self.readme_panel.refresh()
 
+    def _readme_fits(self) -> bool:
+        """True when the screen has room for the README panel beside the Pack and Catalog tabs."""
+
+        def least(widget: QWidget) -> int:
+            return max(widget.minimumSizeHint().width(), widget.minimumWidth())
+
+        frame = max(0, self.width() - self.splitter.width())
+        needed = (least(self._pack_panel) + least(self.tabs) + least(self.readme_panel)
+                  + 2 * self.splitter.handleWidth() + frame)
+        screen = self.screen()
+        return screen is None or needed <= screen.availableGeometry().width()
+
+    def _set_readme_expanded(self, expanded: bool) -> None:
+        """Show the README in place of the tabs, or beside them again."""
+        if not expanded and self.readme_panel.isVisible() and not self._readme_fits():
+            # No room beside the tabs: collapsing closes the README instead of widening the window.
+            self.readme_toggle.setChecked(False)
+            return
+        self.tabs.setVisible(not expanded)
+
+    def _show_readme_expanded(self, expanded: bool) -> None:
+        button = self.readme_panel.expand_button
+        button.blockSignals(True)
+        button.setChecked(expanded)
+        button.setText("Collapse" if expanded else "Expand")
+        button.blockSignals(False)
+        self.tabs.setVisible(not expanded)
+
     def _set_readme_visible(self, visible: bool) -> None:
+        # On a screen too narrow for both, the README opens expanded rather than widening the window.
+        self._show_readme_expanded(visible and not self._readme_fits())
         self.readme_panel.setVisible(visible)
         self.manager.config.show_readme = visible
         self.manager.save_config()

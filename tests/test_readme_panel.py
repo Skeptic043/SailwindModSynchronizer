@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import pytest
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMainWindow, QSplitter, QWidget
 
 from sailwind_mod_sync.readme import ReadmePage, layout_html, prepare_html
 from sailwind_mod_sync.ui.readme_panel import TOKEN_MESSAGE, ReadmePanel
+
+
+@pytest.fixture(autouse=True)
+def wide_screen(monkeypatch):
+    """The offscreen screen is narrow; most tests check the panel beside the tabs, as on a desktop."""
+    from sailwind_mod_sync.ui.main_window import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_readme_fits", lambda self: True)
+
+
+def _narrow_screen(monkeypatch):
+    from sailwind_mod_sync.ui.main_window import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_readme_fits", lambda self: False)
 
 
 def _app() -> QApplication:
@@ -349,3 +364,83 @@ def test_image_that_cannot_be_shown_keeps_the_page_cached() -> None:
     broken = fetch_readme_page(_ReadmeHttp(broken=True), "https://github.com/o/r")
     assert not broken.complete
     assert "[Gone]" in layout_html(broken, 500)
+
+
+def test_readme_can_expand_over_the_tabs_and_collapse_back(window) -> None:
+    app, win = window
+    win.show()
+    win.readme_toggle.setChecked(True)
+    app.processEvents()
+    assert win.tabs.isVisible()
+
+    win.readme_panel.expand_button.setChecked(True)
+    app.processEvents()
+    assert not win.tabs.isVisible()
+    assert win.readme_panel.isVisible()
+    assert win.readme_panel.expand_button.text() == "Collapse"
+
+    win.readme_panel.expand_button.setChecked(False)
+    app.processEvents()
+    assert win.tabs.isVisible()
+    assert win.readme_panel.isVisible()
+
+
+def test_closing_an_expanded_readme_brings_the_tabs_back(window) -> None:
+    app, win = window
+    win.show()
+    win.readme_toggle.setChecked(True)
+    win.readme_panel.expand_button.setChecked(True)
+    app.processEvents()
+
+    win.readme_toggle.setChecked(False)
+    app.processEvents()
+    assert win.tabs.isVisible()
+    assert not win.readme_panel.expand_button.isChecked()
+
+
+def test_on_a_narrow_screen_the_readme_opens_expanded(window, monkeypatch) -> None:
+    app, win = window
+    win.show()
+    win.readme_toggle.setChecked(False)
+    app.processEvents()
+    width = win.width()
+    _narrow_screen(monkeypatch)
+
+    win.readme_toggle.setChecked(True)
+    app.processEvents()
+    assert win.readme_panel.isVisible()
+    assert not win.tabs.isVisible()
+    assert win.readme_panel.expand_button.isChecked()
+    assert win.width() <= width, "opening the README widened the window"
+
+
+def test_on_a_narrow_screen_collapsing_closes_the_readme(window, monkeypatch) -> None:
+    app, win = window
+    win.show()
+    win.readme_toggle.setChecked(False)
+    app.processEvents()
+    _narrow_screen(monkeypatch)
+    win.readme_toggle.setChecked(True)
+    app.processEvents()
+
+    win.readme_panel.expand_button.setChecked(False)
+    app.processEvents()
+    assert win.tabs.isVisible()
+    assert win.readme_panel.isHidden()
+    assert not win.readme_toggle.isChecked()
+    assert win.manager.config.show_readme is False
+
+
+def test_on_a_narrow_screen_the_app_starts_on_the_tabs(window, monkeypatch) -> None:
+    app, win = window
+    win.manager.config.show_readme = True
+    _narrow_screen(monkeypatch)
+    fresh = _reopen(win)
+    try:
+        assert fresh.tabs.isVisible()
+        assert fresh.readme_panel.isHidden()
+        assert win.manager.config.show_readme is True, "a narrow screen should not forget the choice"
+    finally:
+        fresh._downloads._allow_close = True
+        fresh.close()
+        fresh.deleteLater()
