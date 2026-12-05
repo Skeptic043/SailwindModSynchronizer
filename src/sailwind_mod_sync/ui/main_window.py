@@ -101,6 +101,12 @@ from sailwind_mod_sync.updater import (
 
 log = logging.getLogger(__name__)
 
+
+def _short_label(prefix: str, name: str, limit: int = 32) -> str:
+    """'Play <name>', with the name cut to fit a button; the full name stays in the tooltip."""
+    room = limit - len(prefix)
+    return prefix + (name if len(name) <= room else name[: room - 1].rstrip() + "…")
+
 PROGRESS_DIALOG_DELAY_MS = 250
 
 # Delay after startup before the catalog is scanned in the background for
@@ -118,6 +124,26 @@ CATALOG_REFRESH_START_DELAY_MS = 1000
 # update check is due.
 PERIODIC_CHECK_INTERVAL_MS = 60 * 60 * 1000
 
+INSTALL_BUTTON_STYLE = """
+QPushButton {
+    background-color: #1565c0;
+    color: white;
+    font-weight: 600;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+QPushButton:hover {
+    background-color: #1976d2;
+}
+QPushButton:pressed {
+    background-color: #0d47a1;
+}
+QPushButton:disabled {
+    background-color: #90a4ae;
+    color: #eceff1;
+}
+"""
 PLAY_BUTTON_STYLE = """
 QPushButton {
     background-color: #2e7d32;
@@ -226,7 +252,11 @@ class MainWindow(QMainWindow):
         self.play_button.clicked.connect(self._play)
         self.vanilla_button = QPushButton("Launch Vanilla")
         self.vanilla_button.setToolTip("Start Sailwind without mods (Doorstop disabled)")
-        self.vanilla_button.clicked.connect(self._play_vanilla)
+        self.vanilla_button.clicked.connect(self._vanilla_clicked)
+        self.install_button = QPushButton("Install to Basegame")
+        self.install_button.setStyleSheet(INSTALL_BUTTON_STYLE)
+        self.install_button.setToolTip("Make the selected ModPack load on every Steam launch")
+        self.install_button.clicked.connect(self._install_to_basegame)
 
         new_btn = QPushButton("New")
         new_btn.clicked.connect(self._new_pack)
@@ -271,6 +301,7 @@ class MainWindow(QMainWindow):
         left_layout.addLayout(share_buttons)
         left_layout.addWidget(self.play_button)
         left_layout.addWidget(self.vanilla_button)
+        left_layout.addWidget(self.install_button)
 
         self.pack_view = PackView()
         self.catalog_view = CatalogView()
@@ -454,6 +485,7 @@ class MainWindow(QMainWindow):
         else:
             QTimer.singleShot(CATALOG_REFRESH_START_DELAY_MS, self._maybe_refresh_catalog)
         QTimer.singleShot(4000, self._maybe_check_updates)
+        QTimer.singleShot(4500, self._check_installed_base_game)
         QTimer.singleShot(AUTO_SCAN_START_DELAY_MS, self._maybe_auto_scan_mods)
         self._periodic_checks = QTimer(self)
         self._periodic_checks.setInterval(PERIODIC_CHECK_INTERVAL_MS)
@@ -555,12 +587,14 @@ class MainWindow(QMainWindow):
         self.pack_list.clear()
         selected = None
         for pack in self.manager.packs.list_packs():
-            item = QListWidgetItem(pack.name)
+            label = pack.name + ("  ·  Installed to Basegame" if pack.id == self.manager.config.installed_pack_id else "")
+            item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, pack.id)
             self.pack_list.addItem(item)
             if pack.id == current:
                 selected = item
         self.pack_list.blockSignals(False)
+        self._refresh_launch_buttons()
         if selected:
             self.pack_list.setCurrentItem(selected)
             self.pack_list.scrollToItem(selected)
@@ -614,7 +648,9 @@ class MainWindow(QMainWindow):
         self.library_view.set_entries(library, pack, display_names, pinned_keys)
         game = self.manager.game_dir()
         if game:
-            self.statusBar().showMessage(f"Game: {game}")
+            installed = self._installed_pack_name()
+            suffix = f"  ·  Base game: {installed}" if installed else ""
+            self.statusBar().showMessage(f"Game: {game}{suffix}")
         else:
             self.statusBar().showMessage("Set the Sailwind folder in Settings")
         self._update_pack_updates_hint()
@@ -626,6 +662,7 @@ class MainWindow(QMainWindow):
         )
 
     def _update_bulk_actions_availability(self) -> None:
+        self._refresh_launch_buttons()
         for action in self._profile_open_actions:
             action.setEnabled(bool(self.current_pack_id()))
         self.export_logs_action.setEnabled(bool(self.current_pack_id()) and not self._busy)
@@ -887,6 +924,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Delete ModPack", f"Delete {pack.name}?") != QMessageBox.StandardButton.Yes:
             return
         try:
+            self.manager.on_pack_deleted(pack_id)
             self.manager.packs.delete(pack_id)
         except BulkRollbackError as exc:
             QMessageBox.warning(self, "Could not delete ModPack", str(exc))
@@ -904,14 +942,29 @@ class MainWindow(QMainWindow):
         if item is not None:
             self.pack_list.setCurrentItem(item)
         menu = QMenu(self)
+        pack_id = self.current_pack_id()
+        installed_id = self.manager.config.installed_pack_id
         copy_action = menu.addAction("Copy ModPack to clipboard")
         paste_action = menu.addAction("Paste ModPack from clipboard")
-        copy_action.setEnabled(self.current_pack_id() is not None)
+        copy_action.setEnabled(pack_id is not None)
+        menu.addSeparator()
+        install_action = menu.addAction("Install Modpack to Basegame")
+        install_action.setEnabled(pack_id is not None and pack_id != installed_id and not self._busy)
+        uninstall_action = menu.addAction("Uninstall from Basegame")
+        uninstall_action.setEnabled(pack_id is not None and pack_id == installed_id and not self._busy)
+        vanilla_action = menu.addAction("Launch vanilla")
+        vanilla_action.setVisible(bool(installed_id))
         chosen = menu.exec(self.pack_list.mapToGlobal(pos))
         if chosen == copy_action:
             self._copy_pack()
         elif chosen == paste_action:
             self._paste_pack()
+        elif chosen == install_action:
+            self._install_to_basegame()
+        elif chosen == uninstall_action:
+            self._uninstall_from_basegame()
+        elif chosen == vanilla_action:
+            self._play_vanilla()
 
     @_unless_bulk_running
     def _copy_pack(self) -> None:
@@ -2110,6 +2163,92 @@ class MainWindow(QMainWindow):
             self._add_imported_dependencies(pack_id, ", ".join(name(guid) for guid in recognized), recognized)
         self._offer_catalog_association(list(imported), pack_id=self.current_pack_id())
 
+    def _installed_pack_name(self) -> str | None:
+        pack_id = self.manager.config.installed_pack_id
+        if not pack_id or not self.manager.packs.exists(pack_id):
+            return None
+        return self.manager.packs.get(pack_id).name
+
+    def _refresh_launch_buttons(self) -> None:
+        """Label Play with the selected pack and Launch Vanilla with the installed pack."""
+        pack_id = self.current_pack_id()
+        pack = self.manager.packs.get(pack_id) if pack_id and self.manager.packs.exists(pack_id) else None
+        if pack is None:
+            self.play_button.setText("Play")
+        else:
+            self.play_button.setText(_short_label("Play ", pack.name))
+            if not self.manager.bulk_recovery_path(pack_id):
+                self.play_button.setToolTip(f"Launch Sailwind with {pack.name}")
+        installed = self._installed_pack_name()
+        self.vanilla_button.setText("Launch Installed Pack" if installed else "Launch Vanilla")
+        self.vanilla_button.setToolTip(
+            f"Start Sailwind with {installed} from Steam" if installed
+            else "Start Sailwind without mods (Doorstop disabled)"
+        )
+        is_installed = pack is not None and pack.id == self.manager.config.installed_pack_id
+        self.install_button.setText("Installed to Basegame" if is_installed else "Install to Basegame")
+        self.install_button.setEnabled(pack is not None and not is_installed and not self._busy)
+
+    def _vanilla_clicked(self) -> None:
+        if self._installed_pack_name() is not None:
+            self._launch_installed()
+        else:
+            self._play_vanilla()
+
+    @_unless_bulk_running
+    def _launch_installed(self) -> None:
+        pack_id = self.manager.config.installed_pack_id
+        if not self._confirm_proton_launch_option():
+            return
+
+        def work(progress):
+            return self.manager.launch_installed_pack(progress=progress, resolve_conflicts=self._resolve_file_conflicts)
+
+        self._run(
+            work,
+            lambda proc: self._sailwind_started(proc, pack_id=pack_id),
+            "Preparing ModPack…",
+        )
+
+    @_unless_bulk_running
+    def _install_to_basegame(self) -> None:
+        pack_id = self.current_pack_id()
+        if not pack_id:
+            return
+        if not self._confirm_proton_launch_option():
+            return
+        name = self.manager.packs.get(pack_id).name
+
+        def work(progress):
+            self.manager.install_pack(pack_id, progress=progress, resolve_conflicts=self._resolve_file_conflicts)
+            return name
+
+        self._run(work, self._installed_to_basegame, "Installing to the base game…")
+
+    def _installed_to_basegame(self, name: str) -> None:
+        self._reload_views()
+        self.statusBar().showMessage(f"{name} will load whenever Sailwind starts from Steam")
+
+    @_unless_bulk_running
+    def _uninstall_from_basegame(self) -> None:
+        name = self._installed_pack_name()
+        if name is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Uninstall from base game",
+            f"Steam launches will stop loading {name}. Its files are kept, and you can install it again later.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.manager.uninstall_pack()
+        except Exception as exc:
+            QMessageBox.critical(self, "Uninstall failed", str(exc))
+            return
+        self._reload_views()
+        self.statusBar().showMessage(f"{name} is no longer installed to the base game")
+
     @_unless_bulk_running
     def _play(self) -> None:
         pack_id = self.current_pack_id()
@@ -2233,7 +2372,22 @@ class MainWindow(QMainWindow):
         splash.activateWindow()
         self.statusBar().showMessage(status)
 
+    def _check_installed_base_game(self) -> None:
+        try:
+            message = self.manager.check_installed_config()
+        except Exception as exc:
+            log.warning("Could not check the base-game install: %s", exc)
+            return
+        if message:
+            self.statusBar().showMessage(message, 15000)
+
     def _launch_splash_closed(self, splash: LaunchSplash) -> None:
+        # The game has read its config by now (window shown, or the wait gave up), so the
+        # installed modpack can go back in place for the next plain Steam launch.
+        try:
+            self.manager.restore_installed_config()
+        except Exception as exc:
+            log.warning("Could not restore the base-game install: %s", exc)
         if self._launch_splash is splash:
             self._launch_splash = None
             if splash._preview:
@@ -2255,6 +2409,7 @@ class MainWindow(QMainWindow):
         self._on_ok = on_ok
         self.play_button.setEnabled(False)
         self.vanilla_button.setEnabled(False)
+        self.install_button.setEnabled(False)
         self.backup_action.setEnabled(False)
         self.restore_action.setEnabled(False)
         self.backup_saves_action.setEnabled(False)
@@ -2308,7 +2463,7 @@ class MainWindow(QMainWindow):
         self._update_bulk_actions_availability()
         controls = []
         if guid is None:
-            controls.extend([self.pack_list, self.play_button, self.vanilla_button])
+            controls.extend([self.pack_list, self.play_button, self.vanilla_button, self.install_button])
             controls.extend([*self._pack_buttons, *self._bulk_actions])
             for view in (self.catalog_view, self.library_view):
                 controls.extend(view.findChildren(QPushButton))
@@ -2647,6 +2802,7 @@ class MainWindow(QMainWindow):
             f"Profile recovery required: {recovery}" if recovery else "Launch Sailwind with the selected ModPack"
         )
         self.vanilla_button.setEnabled(True)
+        self._refresh_launch_buttons()
         self.backup_action.setEnabled(True)
         self.restore_action.setEnabled(True)
         self.backup_saves_action.setEnabled(True)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 import shutil
 import tempfile
@@ -42,7 +43,12 @@ from sailwind_mod_sync.game.saves import (
     inspect_saves_zip,
     restore_saves_folder,
 )
-from sailwind_mod_sync.game.bepinex import doorstop_installed, install_doorstop, write_doorstop_config
+from sailwind_mod_sync.constants import GAME_EXE_NAME
+from sailwind_mod_sync.game.bepinex import (
+    DOORSTOP_CONFIG, doorstop_config_text, doorstop_installed, install_doorstop, pack_preloader,
+    read_doorstop_config, write_doorstop_config,
+)
+from sailwind_mod_sync.game.wait_window import linux_game_process_running, window_exists_for_image
 from sailwind_mod_sync.game.detect import detect_game_path, resolve_game_dir
 from sailwind_mod_sync.game.launch import launch_modded, launch_vanilla
 from sailwind_mod_sync.game.plugin_metadata import PluginMetadata, folder_plugins, outside_dependencies
@@ -1891,6 +1897,117 @@ class Manager:
         write_doorstop_config(game_dir, enabled=False)
         restore_flat_settings(game_dir)
         return launch_vanilla(game_dir)
+
+    def pack_doorstop_config(self, pack_id: str, *, enabled: bool = True) -> str | None:
+        """The doorstop_config.ini text that points the game at ``pack_id``, or None if the pack is not prepared."""
+        instance = self.packs.instance_dir(pack_id)
+        preloader = pack_preloader(instance)
+        if enabled and not preloader.exists():
+            return None
+        pack = self.packs.get(pack_id)
+        search = coop_dll_search_path(pack, self.packs.plugins_dir(pack_id)) if enabled else None
+        return doorstop_config_text(preloader if enabled else None, dll_search_path=search, enabled=enabled)
+
+    def _sailwind_running(self) -> bool:
+        if os.name == "nt":
+            return window_exists_for_image(GAME_EXE_NAME)
+        return linux_game_process_running()
+
+    def install_pack(
+        self, pack_id: str, progress: ProgressFn | None = None,
+        *, resolve_conflicts: ConflictResolver | None = None,
+    ) -> None:
+        """Make ``pack_id`` the modpack that every Steam launch of Sailwind loads, without launching it."""
+        if self._sailwind_running():
+            raise RuntimeError("Close Sailwind before installing a modpack to the base game.")
+        game_dir = self.game_dir()
+        if game_dir is None:
+            raise FileNotFoundError("Sailwind.exe not found. Set the game path in Settings.")
+        preloader = self.prepare_pack(pack_id, progress=progress, resolve_conflicts=resolve_conflicts)
+        pack = self.packs.get(pack_id)
+        missing = self.missing_mods(pack)
+        if missing:
+            names = ", ".join(mod.guid for mod in missing)
+            raise RuntimeError(f"Can't install {pack.name}: these mods aren't downloaded yet: {names}")
+        text = self.pack_doorstop_config(pack_id)
+        if text is None:
+            raise RuntimeError(f"Can't install {pack.name}: its BepInEx files are not ready.")
+        if progress:
+            progress("Pointing the base game at this modpack…")
+        if not doorstop_installed(game_dir):
+            _, bx_extracted = ensure_bepinex(
+                self.library, self.http,
+                version=pack.bepinex or DEFAULT_BEPINEX_VERSION, progress=progress,
+            )
+            install_doorstop(
+                game_dir, bx_extracted, preloader,
+                dll_search_path=coop_dll_search_path(pack, self.packs.plugins_dir(pack_id)),
+            )
+        (game_dir / DOORSTOP_CONFIG).write_text(text, encoding="utf-8")
+        self.config.installed_pack_id = pack_id
+        self.save_config()
+        log.info("Installed pack %s to the base game", pack_id)
+
+    def uninstall_pack(self) -> None:
+        """Stop Steam launches from loading the installed modpack. The pack's files are kept."""
+        game_dir = self.game_dir()
+        if game_dir is not None and doorstop_installed(game_dir):
+            write_doorstop_config(game_dir, enabled=False)
+        self.config.installed_pack_id = ""
+        self.save_config()
+        log.info("Uninstalled the modpack from the base game")
+
+    def on_pack_deleted(self, pack_id: str) -> None:
+        """Call before deleting a pack: an installed pack is uninstalled first."""
+        if self.config.installed_pack_id == pack_id:
+            self.uninstall_pack()
+
+    def restore_installed_config(self) -> bool:
+        """Point the game back at the installed modpack. Call after Play has started Sailwind."""
+        pack_id = self.config.installed_pack_id
+        if not pack_id:
+            return False
+        game_dir = self.game_dir()
+        if game_dir is None or not doorstop_installed(game_dir) or not self.packs.exists(pack_id):
+            return False
+        text = self.pack_doorstop_config(pack_id)
+        if text is None:
+            return False
+        (game_dir / DOORSTOP_CONFIG).write_text(text, encoding="utf-8")
+        log.info("Restored the base-game install to pack %s", pack_id)
+        return True
+
+    def launch_installed_pack(
+        self, progress: ProgressFn | None = None,
+        *, resolve_conflicts: ConflictResolver | None = None,
+    ):
+        """Launch through Steam with the installed modpack. It is prepared again first, as Play does."""
+        pack_id = self.config.installed_pack_id
+        if not pack_id or not self.packs.exists(pack_id):
+            raise RuntimeError("No modpack is installed to the base game.")
+        return self.play(pack_id, progress=progress, resolve_conflicts=resolve_conflicts)
+
+    def check_installed_config(self) -> str | None:
+        """At startup: return a message if the base-game install is broken, after repairing what can be repaired."""
+        pack_id = self.config.installed_pack_id
+        if not pack_id:
+            return None
+        if not self.packs.exists(pack_id):
+            self.uninstall_pack()
+            return "The modpack installed to the base game was deleted, so Steam launches run vanilla."
+        game_dir = self.game_dir()
+        if game_dir is None:
+            return None
+        pack = self.packs.get(pack_id)
+        if not doorstop_installed(game_dir):
+            return f"{pack.name} is installed to the base game, but Doorstop is missing from the game folder. Install it again."
+        expected = self.pack_doorstop_config(pack_id)
+        if expected is None:
+            return f"{pack.name} is installed to the base game, but its files are not ready. Install it again."
+        if read_doorstop_config(game_dir) == expected:
+            return None
+        self.restore_installed_config()
+        return f"Restored {pack.name} as the base-game install after the game folder changed."
 
     def export_pack(
         self,
