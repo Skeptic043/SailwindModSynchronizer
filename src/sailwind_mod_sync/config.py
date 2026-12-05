@@ -18,6 +18,7 @@ class AppConfig:
     check_for_updates: bool = True
     auto_scan_mods: bool = True
     prerelease_updates: bool = False
+    update_all_packs: bool = False
     auto_refresh_catalog: bool = True
     use_tray: bool = False
     show_readme: bool = True
@@ -50,6 +51,7 @@ def load_config(paths: AppPaths) -> AppConfig:
         check_for_updates=_as_bool(data.get("check_for_updates"), True),
         auto_scan_mods=_as_bool(data.get("auto_scan_mods"), True),
         prerelease_updates=_as_bool(data.get("prerelease_updates"), False),
+        update_all_packs=_as_bool(data.get("update_all_packs"), False),
         auto_refresh_catalog=_as_bool(data.get("auto_refresh_catalog"), True),
         use_tray=_as_bool(data.get("use_tray"), False),
         show_readme=_as_bool(data.get("show_readme"), True),

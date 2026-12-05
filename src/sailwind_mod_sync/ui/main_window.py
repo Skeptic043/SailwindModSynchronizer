@@ -613,6 +613,9 @@ class MainWindow(QMainWindow):
         self.catalog_view.set_data(
             self.manager.catalog, pack, self.manager.config.hidden_catalog_mods, prereleases=prereleases
         )
+        self.pack_view.set_other_pack_updates(
+            sum(len(guids) for guids in self._other_pack_updates(pack_id).values())
+        )
         pinned_keys = {pinned.guid: self.manager.library.pinned_key(pinned) for pinned in (pack.mods if pack else [])}
         self.library_view.set_entries(library, pack, display_names, pinned_keys)
         game = self.manager.game_dir()
@@ -1544,18 +1547,48 @@ class MainWindow(QMainWindow):
             f"Downloading {guid} {version_raw}…",
         )
 
+    def _other_pack_updates(self, pack_id: str | None) -> dict[str, list[str]]:
+        """With Update all set to every pack, the mods it would update in packs other than ``pack_id``."""
+        if not self.manager.config.update_all_packs:
+            return {}
+        updates = {
+            pack.id: self.manager.updatable_guids(pack)
+            for pack in self.manager.packs.list_packs()
+            if pack.id != pack_id and self.manager.bulk_recovery_path(pack.id) is None
+        }
+        return {other: guids for other, guids in updates.items() if guids}
+
     @_unless_bulk_running
     def _update_all_mods(self, guids: list[str]) -> None:
         pack_id = self.current_pack_id()
-        if not pack_id or not guids:
+        targets = {pack_id: guids} if pack_id and guids else {}
+        targets.update(self._other_pack_updates(pack_id))
+        if not targets:
             return
-        self._run(
-            lambda progress: self.manager.update_mods(
-                pack_id, guids, progress=progress, resolve_conflicts=self._resolve_file_conflicts,
-            ),
-            self._mods_updated,
-            f"Updating {len(guids)} mods…",
+        total = sum(len(items) for items in targets.values())
+        # Name the pack in failures and file questions once more than the shown pack is involved.
+        names = (
+            {pack.id: pack.name for pack in self.manager.packs.list_packs()}
+            if list(targets) != [pack_id] else {}
         )
+
+        def update_packs(progress):
+            updated: list[PinnedMod] = []
+            failures: list[str] = []
+            for target, items in targets.items():
+                pack_name = names.get(target, "")
+                done, failed = self.manager.update_mods(
+                    target, items, progress=progress,
+                    resolve_conflicts=lambda conflicts, name=pack_name: self._gui_call(
+                        self._ask_file_conflicts, conflicts, name,
+                    ) or set(),
+                )
+                updated.extend(done)
+                failures.extend(f"{pack_name}: {line}" if pack_name else line for line in failed)
+            return updated, failures
+
+        where = f" in {len(targets)} pack(s)" if names else ""
+        self._run(update_packs, self._mods_updated, f"Updating {total} mods{where}…")
 
     def _mods_updated(self, result) -> None:
         updated, failures = result
@@ -1617,11 +1650,13 @@ class MainWindow(QMainWindow):
                 self._progress_timer.start(PROGRESS_DIALOG_DELAY_MS)
         return answer == QMessageBox.StandardButton.Yes
 
-    def _ask_file_conflicts(self, conflicts: list[FileConflict]) -> set[FileConflict]:
+    def _ask_file_conflicts(self, conflicts: list[FileConflict], pack_name: str = "") -> set[FileConflict]:
+        """Ask which changed files to keep; ``pack_name`` names the pack when it may not be the one shown."""
         packs = self.manager.packs.list_packs()
         entries = self.manager.library.list_mods()
+        suffix = f" · {pack_name}" if pack_name else ""
         names = {
-            guid: self.manager.mod_display_name(guid, library_entries=entries, packs=packs)
+            guid: self.manager.mod_display_name(guid, library_entries=entries, packs=packs) + suffix
             for guid in {conflict.guid for conflict in conflicts}
         }
         # Keep the busy window from opening over the question; it can open once the question is answered.

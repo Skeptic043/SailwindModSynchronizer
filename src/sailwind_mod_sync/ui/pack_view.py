@@ -66,6 +66,7 @@ class PackView(QWidget):
         self._blocked_reason = ""
         self._freeze_bulk_actions = False
         self._bulk_available = (False, False)
+        self._other_pack_updates = 0
         self.title = QLabel("No pack selected")
         self.subtitle = QLabel("")
         self.import_file = QPushButton("Import Mod DLL/ZIP")
@@ -360,7 +361,8 @@ class PackView(QWidget):
 
     def _apply_action_state(self) -> None:
         count = len(self.updatable_guids())
-        self.update_all.setVisible(count > 0)
+        others = self._other_pack_updates
+        self.update_all.setVisible(count + others > 0)
         if self._freeze_bulk_actions:
             return
         idle = not self._bulk_busy and not self._actions_blocked
@@ -373,9 +375,24 @@ class PackView(QWidget):
         self.update_all.setToolTip(
             f"{waiting} Update all becomes available when it finishes."
             if waiting
-            else f"Update {count} mod(s) to the latest version from their source"
-            + (f", including {hidden} hidden by the filter" if hidden else "")
+            else self._update_all_tip(count, hidden, others)
         )
+
+    @staticmethod
+    def _update_all_tip(count: int, hidden: int, others: int) -> str:
+        if not count:
+            return f"Update {others} mod(s) in other packs to the latest version from their source"
+        tip = f"Update {count} mod(s) to the latest version from their source"
+        if hidden:
+            tip += f", including {hidden} hidden by the filter"
+        if others:
+            tip += f", and {others} in other packs"
+        return tip
+
+    def set_other_pack_updates(self, count: int) -> None:
+        """Count ``count`` updates in other packs toward Update all, for when it updates every pack."""
+        self._other_pack_updates = count
+        self._apply_action_state()
 
     def _hidden_updatable_count(self) -> int:
         updatable = set(self.updatable_guids())

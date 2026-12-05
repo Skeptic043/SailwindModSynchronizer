@@ -1379,6 +1379,14 @@ class Manager:
                 failures.append(f"{guid}: {str(exc).strip() or type(exc).__name__}")
         return updated, failures
 
+    def updatable_guids(self, pack: ModPack) -> list[str]:
+        """Return the GUIDs of ``pack``'s mods that Update all would update."""
+        prereleases = self.config.prerelease_updates
+        return [
+            pinned.guid for pinned in pack.mods
+            if update_target(find_entry(self.catalog, pinned.guid, pinned.repo), pinned.version, prereleases=prereleases)
+        ]
+
     def set_mod_enabled(
         self, pack_id: str, guid: str, enabled: bool, *, resolve_conflicts: ConflictResolver | None = None,
     ) -> ModPack:
