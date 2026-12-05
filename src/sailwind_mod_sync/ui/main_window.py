@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QSystemTrayIcon,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -76,6 +77,7 @@ from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.progress_dialog import BusyDialog
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
 from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
+from sailwind_mod_sync.ui.tray import GameExitWatcher, tray_available
 from sailwind_mod_sync.ui.update_dialog import OPEN, SKIP, UPDATE, UpdateDialog
 from sailwind_mod_sync.ui.version_dialog import SelectVersionDialog
 from sailwind_mod_sync.ui.window_state import restore_window_state, save_window_state
@@ -186,6 +188,10 @@ class MainWindow(QMainWindow):
         self._progress_timer.setSingleShot(True)
         self._progress_timer.timeout.connect(self._show_progress_dialog)
         self._launch_splash: LaunchSplash | None = None
+        self._tray: QSystemTrayIcon | None = None
+        self._quitting = False
+        self._game_watcher = GameExitWatcher(self)
+        self._game_watcher.exited.connect(self._return_from_tray)
         self._mod_scan_running = False
         self._mod_scan_done_at = float("-inf")
         self._mod_scan_bridge: TaskBridge | None = None
@@ -403,6 +409,7 @@ class MainWindow(QMainWindow):
         self._periodic_checks.setInterval(PERIODIC_CHECK_INTERVAL_MS)
         self._periodic_checks.timeout.connect(self._run_periodic_checks)
         self._periodic_checks.start()
+        self._apply_tray_setting()
 
     def current_pack_id(self) -> str | None:
         item = self.pack_list.currentItem()
@@ -411,6 +418,10 @@ class MainWindow(QMainWindow):
         return item.data(Qt.ItemDataRole.UserRole)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if self._tray is not None and not self._quitting:
+            event.ignore()
+            self.hide()
+            return
         if self._bulk_pack_id is not None:
             event.ignore()
             self.statusBar().showMessage("Wait for the mod changes to finish before closing.")
@@ -418,7 +429,64 @@ class MainWindow(QMainWindow):
         self._downloads._allow_close = True
         self._downloads.close()
         save_window_state(self, self.splitter, paths=self.manager.paths)
+        if self._tray is not None:
+            self._tray.hide()
         super().closeEvent(event)
+
+    def _tray_enabled(self) -> bool:
+        return self.manager.config.use_tray and tray_available()
+
+    def _apply_tray_setting(self) -> None:
+        enabled = self._tray_enabled()
+        QApplication.setQuitOnLastWindowClosed(not enabled)
+        if enabled and self._tray is None:
+            tray = QSystemTrayIcon(self.windowIcon(), self)
+            tray.setToolTip(APP_NAME)
+            menu = QMenu(self)
+            menu.addAction("Show").triggered.connect(self._show_from_tray)
+            menu.addAction("Quit").triggered.connect(self._quit_from_tray)
+            tray.setContextMenu(menu)
+            tray.activated.connect(self._on_tray_activated)
+            tray.show()
+            self._tray = tray
+        elif not enabled and self._tray is not None:
+            self._tray.hide()
+            self._tray.deleteLater()
+            self._tray = None
+            self._game_watcher.stop()
+            if not self.isVisible():
+                self._show_from_tray()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self._show_from_tray()
+
+    def _show_from_tray(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _return_from_tray(self) -> None:
+        """Bring the window back after Sailwind closes, without taking focus."""
+        if self.isVisible():
+            return
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.show()
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+
+    def _quit_from_tray(self) -> None:
+        self._quitting = True
+        if self.close():
+            QApplication.quit()
+            return
+        self._quitting = False
+        self._show_from_tray()
 
     def _reload_packs(self, select_id: str | None = None) -> None:
         current = select_id or self.current_pack_id() or self.manager.config.last_pack_id
@@ -541,6 +609,7 @@ class MainWindow(QMainWindow):
             self.manager.save_config()
             self.manager.reload_http()
             self._reload_views()
+            self._apply_tray_setting()
 
     def _show_changelog(self) -> None:
         ChangelogDialog(self).exec()
@@ -666,6 +735,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Installing update…")
         app = QApplication.instance()
         if app is not None:
+            self._quitting = True
             QTimer.singleShot(300, app.quit)
 
     @_unless_bulk_running
@@ -2053,6 +2123,9 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Ready")
             else:
                 self.statusBar().showMessage("Sailwind launched")
+                if splash.game_opened and self._tray is not None:
+                    self.hide()
+                    self._game_watcher.start()
 
     def _run(self, fn, on_ok, busy_message: str) -> None:
         if self._busy:

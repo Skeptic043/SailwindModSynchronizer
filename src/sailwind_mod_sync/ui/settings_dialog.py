@@ -30,6 +30,7 @@ from sailwind_mod_sync.game.proton import (
 )
 from sailwind_mod_sync.paths import AppPaths
 from sailwind_mod_sync.ui.links import open_web_url
+from sailwind_mod_sync.ui.tray import tray_available
 
 
 class SettingsDialog(QDialog):
@@ -122,6 +123,16 @@ class SettingsDialog(QDialog):
         )
         self.auto_refresh_catalog.setChecked(config.auto_refresh_catalog)
         form.addRow("Catalog", self.auto_refresh_catalog)
+        self.use_tray = QCheckBox("Close to tray (including when Sailwind is running)")
+        if tray_available():
+            self.use_tray.setChecked(config.use_tray)
+            self.use_tray.setToolTip(
+                "Closing the window keeps the app running in the system tray. Quit from the tray icon's menu."
+            )
+        else:
+            self.use_tray.setEnabled(False)
+            self.use_tray.setToolTip("This desktop has no system tray.")
+        form.addRow("System tray", self.use_tray)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -183,3 +194,5 @@ class SettingsDialog(QDialog):
         config.auto_scan_mods = self.auto_scan.isChecked()
         config.prerelease_updates = self.prerelease_updates.isChecked()
         config.auto_refresh_catalog = self.auto_refresh_catalog.isChecked()
+        if self.use_tray.isEnabled():
+            config.use_tray = self.use_tray.isChecked()

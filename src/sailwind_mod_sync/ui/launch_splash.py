@@ -130,6 +130,10 @@ class LaunchSplash(QDialog):
         self._timer.start(POLL_MS)
         self._tick()
 
+    @property
+    def game_opened(self) -> bool:
+        return self._opened
+
     def set_status(self, text: str) -> None:
         self._status.setText(text)
 
