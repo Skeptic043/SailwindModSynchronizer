@@ -934,5 +934,11 @@
     "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
     "name": "Chartroom at Sea",
     "plugin_folders": ["ChartroomAtSea"]
+  },
+  {
+    "guid": "com.airenelias.freehandcharting",
+    "repo": "https://github.com/airenelias/SailwindMods",
+    "name": "Freehand Charting",
+    "plugin_folders": ["FreehandCharting"]
   }
 ]

@@ -35,6 +35,16 @@ RELEASE_LAYOUTS = [
         ),
     ),
     (
+        "airenelias/SailwindMods",
+        "com.airenelias.freehandcharting",
+        "1.0.0",
+        "FreehandCharting-1.0.0.zip",
+        (
+            "BepInEx/plugins/FreehandCharting/FreehandCharting.dll",
+            "BepInEx/plugins/FreehandCharting/FreehandCharting.assets",
+        ),
+    ),
+    (
         "AugSphere/BetterDrag",
         "com.AugSphere.BetterDrag",
         "v1.4.0",
