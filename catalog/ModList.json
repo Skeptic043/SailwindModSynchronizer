@@ -928,5 +928,11 @@
     "repo": "https://github.com/FluffyJesus/Breathing-lateens",
     "name": "Breathing Lateens",
     "plugin_folders": ["BreathingLateens"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.chartroomatsea",
+    "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
+    "name": "Chartroom at Sea",
+    "plugin_folders": ["ChartroomAtSea"]
   }
 ]

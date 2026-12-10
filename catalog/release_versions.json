@@ -773,5 +773,10 @@
     "guid": "com.breathinglateens.sailwind",
     "repo": "https://github.com/FluffyJesus/Breathing-lateens",
     "version": "1.0.1"
+  },
+  {
+    "guid": "com.skeptic043.sailwind.chartroomatsea",
+    "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
+    "version": "v0.2.5"
   }
 ]

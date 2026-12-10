@@ -184,6 +184,21 @@ RELEASE_LAYOUTS = [
         ),
     ),
     (
+        "Skeptic043/Chartroom-at-Sea",
+        "com.skeptic043.sailwind.chartroomatsea",
+        "v0.2.5",
+        "ChartroomAtSea-0.2.5.zip",
+        (
+            "manifest.json",
+            "README.md",
+            "CHANGELOG.md",
+            "LICENSE",
+            "THIRD-PARTY-NOTICES.md",
+            "icon.png",
+            "BepInEx/plugins/ChartroomAtSea/ChartroomAtSea.dll",
+        ),
+    ),
+    (
         "Skeptic043/Sailwind-Drop-Safety",
         "com.skeptic043.sailwind.dropsafety",
         "v1.1.0",
