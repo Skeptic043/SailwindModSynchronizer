@@ -557,6 +557,7 @@ _GRAPHQL_RELEASE_FIELDS = (
 def _build_graphql_batch_query(chunk: list[tuple[str, str, RepoRef]]) -> str:
     parts = [
         f"r{index}: repository(owner: {json.dumps(ref.owner)}, name: {json.dumps(ref.repo)}) {{ "
+        f"latestRelease {{ {_GRAPHQL_RELEASE_FIELDS} }} "
         f"releases(first: {GRAPHQL_RELEASES_PAGE_SIZE}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ "
         f"nodes {{ {_GRAPHQL_RELEASE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}"
         for index, (_, _, ref) in enumerate(chunk)
@@ -637,6 +638,17 @@ def _graphql_release_batch(
             continue
         nodes = [node for node in releases_conn["nodes"] if isinstance(node, dict)]
         page_info = releases_conn.get("pageInfo") if isinstance(releases_conn.get("pageInfo"), dict) else {}
+        latest_node = repo_data.get("latestRelease")
+        if isinstance(latest_node, dict) and not latest_node.get("isDraft"):
+            latest_key = _graphql_node_key(latest_node)
+            in_first_page = any(_graphql_node_key(node) == latest_key for node in nodes)
+            if not in_first_page:
+                latest_release, latest_incomplete = _parse_graphql_release_node(latest_node)
+                if latest_incomplete or not _has_mod_file(latest_release):
+                    # CREATED_AT order diverged from publication order and latestRelease cannot be installed directly.
+                    fallback_repos.append((key, canonical))
+                    continue
+                nodes.append(latest_node)
 
         if _needs_more_graphql_pages(nodes, page_info):
             extra_nodes, ok, page_rate_limited = _graphql_fetch_remaining_pages(http, ref, page_info, stop)
@@ -656,6 +668,10 @@ def _graphql_release_batch(
         results[key] = pick_latest_releases(parsed)
 
     return results, fallback_repos, rate_limited, False
+
+
+def _graphql_node_key(node: dict) -> tuple[str, str]:
+    return (str(node.get("tagName") or ""), str(node.get("url") or ""))
 
 
 def _needs_more_graphql_pages(nodes: list[dict], page_info: dict) -> bool:
@@ -678,9 +694,10 @@ def _graphql_fetch_remaining_pages(
 ) -> tuple[list[dict], bool, bool]:
     collected: list[dict] = []
     cursor = page_info.get("endCursor")
+    satisfied = False
     for _ in range(GRAPHQL_MAX_PAGES - 1):
         if not cursor or (stop is not None and stop.is_set()):
-            break
+            return collected, False, False
         query = (
             f"query {{ repository(owner: {json.dumps(ref.owner)}, name: {json.dumps(ref.repo)}) {{ "
             f"releases(first: {GRAPHQL_FOLLOWUP_PAGE_SIZE}, after: {json.dumps(str(cursor))}, "
@@ -716,9 +733,10 @@ def _graphql_fetch_remaining_pages(
         collected.extend(page_nodes)
         next_info = releases_conn.get("pageInfo") if isinstance(releases_conn.get("pageInfo"), dict) else {}
         if not _needs_more_graphql_pages(page_nodes, next_info):
+            satisfied = True
             break
         cursor = next_info.get("endCursor")
-    return collected, True, False
+    return collected, satisfied, False
 
 
 def _parse_graphql_release_node(node: dict) -> tuple[RemoteRelease, bool]:
