@@ -10,6 +10,10 @@ APP_REPO_NAME = "SailwindModSynchronizer"
 APP_CATALOG_BRANCH = "master"
 APP_CATALOG_MODLIST_PATH = "catalog/ModList.json"
 APP_CATALOG_VERSIONS_PATH = "catalog/release_versions.json"
+APP_RELEASE_INDEX_BRANCH = "release-index"
+APP_RELEASE_INDEX_PATH = "release-index.json"
+RELEASE_INDEX_MAX_AGE_SECONDS = 2 * 60 * 60
+TOKENLESS_FALLBACK_MAX_REPOS = 10
 GITHUB_NEW_TOKEN_URL = (
     "https://github.com/settings/tokens/new?description=Sailwind+Mod+Synchronizer"
 )
@@ -49,6 +53,9 @@ GITHUB_RAW_APP_MODLIST = (
 )
 GITHUB_RAW_APP_VERSIONS = (
     f"https://raw.githubusercontent.com/{APP_OWNER}/{APP_REPO_NAME}/{APP_CATALOG_BRANCH}/{APP_CATALOG_VERSIONS_PATH}"
+)
+GITHUB_RAW_RELEASE_INDEX = (
+    f"https://raw.githubusercontent.com/{APP_OWNER}/{APP_REPO_NAME}/{APP_RELEASE_INDEX_BRANCH}/{APP_RELEASE_INDEX_PATH}"
 )
 
 THUNDERSTORE_PACK_API = (

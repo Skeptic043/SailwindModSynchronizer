@@ -1,0 +1,55 @@
+name: Update release index
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-index
+  cancel-in-progress: false
+
+jobs:
+  update-index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out catalog and generator
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install runtime dependencies
+        run: python -m pip install --disable-pip-version-check httpx
+
+      - name: Load previous release index (if branch exists)
+        run: |
+          mkdir -p /tmp/release-index-prev
+          if git ls-remote --exit-code --heads origin release-index >/dev/null 2>&1; then
+            git fetch --depth=1 origin release-index
+            git show origin/release-index:release-index.json > /tmp/release-index-prev/release-index.json || true
+          fi
+
+      - name: Generate release-index.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/build_release_index.py \
+            --previous /tmp/release-index-prev/release-index.json \
+            --output /tmp/release-index-out/release-index.json
+
+      - name: Publish to orphan release-index branch
+        run: |
+          cd /tmp/release-index-out
+          git init -b release-index
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release-index.json
+          git commit -m "Update release index"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin release-index:release-index

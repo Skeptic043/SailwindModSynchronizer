@@ -33,9 +33,10 @@ from sailwind_mod_sync.catalog.github import (
     release_version_text,
 )
 from sailwind_mod_sync.catalog.mvc import build_catalog, find_entry, load_cached_catalog, load_shared_catalog, refresh_catalog
+from sailwind_mod_sync.catalog.release_index import fetch_release_index, fresh_index_releases
 from sailwind_mod_sync.catalog.scanned import store_scanned_versions
 from sailwind_mod_sync.config import AppConfig, load_config, save_config
-from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION, REPLACED_FOLDERS_DIR
+from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION, REPLACED_FOLDERS_DIR, TOKENLESS_FALLBACK_MAX_REPOS
 from sailwind_mod_sync.game.backup import BackupResult, RestoreResult, backup_bepinex_folder, inspect_bepinex_zip, restore_bepinex_folder
 from sailwind_mod_sync.game.saves import (
     SaveRestoreResult,
@@ -292,7 +293,13 @@ class Manager:
     def _rebuild_catalog(self, custom: list[CatalogEntry]) -> None:
         self.catalog = build_catalog(self.paths, load_shared_catalog(self.paths), custom)
 
-    def scan_updates(self, live: bool = False, progress: ProgressFn | None = None) -> dict[str, str]:
+    def scan_updates(
+        self,
+        live: bool = False,
+        progress: ProgressFn | None = None,
+        *,
+        use_index: bool = False,
+    ) -> dict[str, str]:
         if not self.catalog:
             self.refresh_catalog(progress=progress)
         latest: dict[str, str] = {}
@@ -319,22 +326,37 @@ class Manager:
 
         updated: list[CatalogEntry] = []
         try:
-            try:
-                fetched = batch_latest_releases(
-                    self.http,
-                    repo_urls,
-                    paths=self.paths,
-                    progress=progress,
-                    fallback=latest_releases,
-                    raise_on_401=bool(self.config.token()),
-                )
-            except HttpError as exc:
-                if exc.status_code == 401 and self.config.token():
-                    raise TokenAuthError(
-                        "Your GitHub token is invalid or expired (GitHub returned HTTP 401). "
-                        "Fix it in Settings."
-                    ) from exc
-                raise
+            fetched: dict[str, tuple[object | None, object | None]] = {}
+            remaining_urls = list(repo_urls)
+            if use_index and remaining_urls:
+                index = fetch_release_index(self.http, self.paths, progress=progress)
+                indexed = fresh_index_releases(index, remaining_urls)
+                fetched.update(indexed)
+                remaining_urls = [url for url in remaining_urls if url.lower() not in fetched]
+                if remaining_urls and not self.http.token and len(remaining_urls) > TOKENLESS_FALLBACK_MAX_REPOS:
+                    log.info(
+                        "Skipping direct live fallback for %s unindexed repositories without a GitHub token",
+                        len(remaining_urls),
+                    )
+                    remaining_urls = []
+            if remaining_urls:
+                try:
+                    live_fetched = batch_latest_releases(
+                        self.http,
+                        remaining_urls,
+                        paths=self.paths,
+                        progress=progress,
+                        fallback=latest_releases,
+                        raise_on_401=bool(self.config.token()),
+                    )
+                except HttpError as exc:
+                    if exc.status_code == 401 and self.config.token():
+                        raise TokenAuthError(
+                            "Your GitHub token is invalid or expired (GitHub returned HTTP 401). "
+                            "Fix it in Settings."
+                        ) from exc
+                    raise
+                fetched.update(live_fetched)
 
             for key, (release, prerelease) in fetched.items():
                 if release is None:
