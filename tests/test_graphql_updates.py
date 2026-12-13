@@ -328,3 +328,126 @@ def test_batch_latest_releases_concurrent_stops_on_401_and_closed_client() -> No
     assert results == {}
     assert fallback_calls == []
 
+
+def test_batch_latest_releases_uses_latest_release_when_drafted_earlier_than_created_at_page() -> None:
+    older_draft_published_newest = _gql_release("2.0.0", published_at="2026-10-10T00:00:00Z")
+    older_draft_published_newest["createdAt"] = "2026-09-01T00:00:00Z"
+    newer_created_older_published = _gql_release("1.0.5", published_at="2026-10-05T00:00:00Z")
+
+    def handler(_url: str, payload: dict) -> dict:
+        assert "latestRelease" in payload["query"]
+        return {
+            "data": {
+                "r0": {
+                    "latestRelease": older_draft_published_newest,
+                    "releases": {
+                        "nodes": [newer_created_older_published],
+                        "pageInfo": {"hasNextPage": True, "endCursor": "cursor-older"},
+                    },
+                }
+            }
+        }
+
+    http = _FakeGraphQLHttp(handler)
+    fallback_calls: list[str] = []
+    results = batch_latest_releases(
+        http,
+        ["https://github.com/alice/drafted-early"],
+        fallback=lambda _h, url, **kw: (fallback_calls.append(url) or (None, None)),
+    )
+    assert len(http.post_calls) == 1
+    assert fallback_calls == []
+    stable, pre = results["https://github.com/alice/drafted-early"]
+    assert stable is not None and stable.tag == "2.0.0"
+    assert pre is None
+
+
+def test_batch_latest_releases_falls_back_to_rest_when_unpaged_latest_release_has_no_mod_file() -> None:
+    source_only_latest = _gql_release("2.0.0", assets=[], published_at="2026-10-10T00:00:00Z")
+    source_only_latest["createdAt"] = "2026-09-01T00:00:00Z"
+
+    def handler(_url: str, _payload: dict) -> dict:
+        return {
+            "data": {
+                "r0": {
+                    "latestRelease": source_only_latest,
+                    "releases": {
+                        "nodes": [_gql_release("1.0.5", published_at="2026-10-05T00:00:00Z")],
+                        "pageInfo": {"hasNextPage": True, "endCursor": "cursor-older"},
+                    },
+                }
+            }
+        }
+
+    http = _FakeGraphQLHttp(handler)
+    fallback_urls: list[str] = []
+
+    def fake_fallback(_http, repo_url: str, **_kwargs):
+        fallback_urls.append(repo_url)
+        return RemoteRelease(
+            tag="1.9.0",
+            name="1.9.0",
+            assets=[ReleaseAsset(name="Mod.zip", download_url="https://example.invalid/1.9.0.zip")],
+        ), None
+
+    results = batch_latest_releases(
+        http,
+        ["https://github.com/alice/divergent"],
+        fallback=fake_fallback,
+    )
+    assert fallback_urls == ["https://github.com/alice/divergent"]
+    stable, _ = results["https://github.com/alice/divergent"]
+    assert stable is not None and stable.tag == "1.9.0"
+
+
+def test_batch_latest_releases_falls_back_to_rest_when_pagination_hits_max_pages() -> None:
+    page_counter = 0
+
+    def handler(_url: str, _payload: dict) -> dict:
+        nonlocal page_counter
+        page_counter += 1
+        node = _gql_release(f"v2.0.0-rc.{page_counter}", prerelease=True, published_at=f"2026-10-{20 - page_counter:02d}T00:00:00Z")
+        if page_counter == 1:
+            return {
+                "data": {
+                    "r0": {
+                        "latestRelease": None,
+                        "releases": {
+                            "nodes": [node],
+                            "pageInfo": {"hasNextPage": True, "endCursor": f"cursor-{page_counter}"},
+                        },
+                    }
+                }
+            }
+        return {
+            "data": {
+                "repository": {
+                    "releases": {
+                        "nodes": [node],
+                        "pageInfo": {"hasNextPage": True, "endCursor": f"cursor-{page_counter}"},
+                    }
+                }
+            }
+        }
+
+    http = _FakeGraphQLHttp(handler)
+    fallback_urls: list[str] = []
+
+    def fake_fallback(_http, repo_url: str, **_kwargs):
+        fallback_urls.append(repo_url)
+        return RemoteRelease(
+            tag="1.0.0",
+            name="1.0.0",
+            assets=[ReleaseAsset(name="Mod.zip", download_url="https://example.invalid/1.0.0.zip")],
+        ), None
+
+    results = batch_latest_releases(
+        http,
+        ["https://github.com/alice/many-prereleases"],
+        fallback=fake_fallback,
+    )
+    assert fallback_urls == ["https://github.com/alice/many-prereleases"]
+    stable, _ = results["https://github.com/alice/many-prereleases"]
+    assert stable is not None and stable.tag == "1.0.0"
+
+
