@@ -554,6 +554,19 @@ def _discover_zip(
                 raise AmbiguousPluginError(str(err), candidates=err.candidates, unit_name=err.unit_name)
             raise AmbiguousPluginError("\n\n".join(scan.skipped_plugins))
         found = scan.discovered
+        by_guid: dict[str, list[DiscoveredPlugin]] = {}
+        for unit in found:
+            if unit.declared_identity and unit.guid:
+                by_guid.setdefault(unit.guid.casefold(), []).append(unit)
+        duplicates = [units for units in by_guid.values() if len(units) > 1]
+        if duplicates:
+            messages = []
+            for units in duplicates:
+                sources = ", ".join(item.plugin_paths[0].name if item.plugin_paths else item.name for item in units)
+                messages.append(
+                    f"Duplicate plugin GUID {units[0].guid} found across multiple assemblies in {path.name}: {sources}."
+                )
+            raise AmbiguousPluginError("\n\n".join(messages), unit_name=path.name)
         refined: list[DiscoveredPlugin] = []
         for unit in found:
             dlls = []

@@ -3,6 +3,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from sailwind_mod_sync.config import AppConfig
 from sailwind_mod_sync.game.scan_plugins import discover_local_file
 from sailwind_mod_sync.http_util import HttpClient
@@ -222,5 +224,40 @@ def test_primary_plugin_dialog_returns_selected_guid_or_none(tmp_path: Path) -> 
     dialog.list_widget.setCurrentRow(1)
     assert dialog.selected_guid() == "com.example.beta"
     dialog.close()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        ("First.dll", "Second.dll"),
+        ("FolderA/First.dll", "FolderB/Second.dll"),
+    ],
+)
+def test_import_local_rejects_duplicate_guid_across_archive_units(
+    paths: AppPaths, tmp_path: Path, entries: tuple[str, str]
+) -> None:
+    from sailwind_mod_sync.game.scan_plugins import AmbiguousPluginError
+    from plugin_metadata_fixture import managed_dll
+
+    archive = tmp_path / "DuplicateGuidBundle.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(entries[0], managed_dll((("com.example.dup", "Dup One", "1.0.0"),)))
+        zf.writestr(entries[1], managed_dll((("com.example.dup", "Dup Two", "2.0.0"),)))
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+    resolver_called = False
+
+    def should_not_prompt(_name: str, _candidates) -> str:
+        nonlocal resolver_called
+        resolver_called = True
+        return "com.example.dup"
+
+    with pytest.raises(AmbiguousPluginError, match=r"Duplicate plugin GUID com\.example\.dup"):
+        manager.import_local_mod(archive, pack.id, resolve_ambiguous_plugin=should_not_prompt)
+    assert not resolver_called
+    assert manager.packs.get(pack.id).mods == []
+    manager.close()
+
 
 
