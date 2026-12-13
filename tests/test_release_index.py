@@ -235,3 +235,79 @@ def test_scan_updates_with_index_tokenless_skips_mass_fallback_when_index_missin
 
     # Tokenless startup scan does not hammer REST for 15+ unindexed repos when index is 404.
     assert live_calls == []
+    assert manager.last_update_scan_checked == 0
+    assert manager.last_update_scan_skipped == 15
+
+
+def test_scan_updates_with_index_does_not_regress_newer_known_versions(paths: AppPaths) -> None:
+    now = datetime.now(timezone.utc)
+    older_index = merge_release_index(
+        None,
+        {"https://github.com/alice/catalogmod": (_release("v1.0.0"), None)},
+        ["https://github.com/alice/catalogmod"],
+        now=now - timedelta(minutes=30),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == GITHUB_RAW_RELEASE_INDEX:
+            return httpx.Response(200, json=older_index)
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    http = HttpClient(token="", client=client)
+    manager = Manager(paths=paths, config=AppConfig(), http=http)
+    manager.catalog = [
+        CatalogEntry(
+            repo="https://github.com/alice/catalogmod",
+            guids=["com.alice.catalogmod"],
+            primary_guid="com.alice.catalogmod",
+            name="CatalogMod",
+            latest_raw="v2.0.0",
+            latest_version="2.0.0",
+            prerelease_raw="v3.0.0-beta",
+            available=True,
+        ),
+    ]
+    try:
+        latest = manager.scan_updates(live=True, use_index=True)
+    finally:
+        manager.close()
+        client.close()
+
+    assert latest["com.alice.catalogmod"] == "v2.0.0"
+    assert manager.catalog[0].latest_raw == "v2.0.0"
+    assert manager.catalog[0].latest_version == "2.0.0"
+    assert manager.catalog[0].prerelease_raw == "v3.0.0-beta"
+    assert not paths.scanned_versions_file.exists()
+
+
+def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPaths, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sailwind_mod_sync.manager.latest_releases",
+        lambda _h, _url, **_kw: (_release("v1.5.0"), None),
+    )
+    client = httpx.Client(transport=httpx.MockTransport(lambda _req: httpx.Response(404)))
+    http = HttpClient(token="", client=client)
+    manager = Manager(paths=paths, config=AppConfig(), http=http)
+    manager.catalog = [
+        CatalogEntry(
+            repo="https://github.com/alice/catalogmod",
+            guids=["com.alice.catalogmod"],
+            primary_guid="com.alice.catalogmod",
+            name="CatalogMod",
+            latest_raw="v2.0.0",
+            latest_version="2.0.0",
+            prerelease_raw="v3.0.0-beta",
+            available=True,
+        ),
+    ]
+    try:
+        latest = manager.scan_updates(live=True, use_index=False)
+    finally:
+        manager.close()
+        client.close()
+
+    assert latest["com.alice.catalogmod"] == "v1.5.0"
+    assert manager.catalog[0].latest_raw == "v1.5.0"
+    assert manager.catalog[0].prerelease_raw == ""
+

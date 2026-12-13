@@ -168,6 +168,8 @@ class Manager:
         self.library = LibraryStore(self.paths)
         self.packs = PackStore(self.paths)
         self._plugin_cache: dict[tuple[str, str, int], list[PluginMetadata]] = {}
+        self.last_update_scan_checked = 0
+        self.last_update_scan_skipped = 0
         self.aliases = load_aliases(self.paths)
         self.catalog: list[CatalogEntry] = load_cached_catalog(self.paths) or []
         default_pack = self.packs.ensure_default()
@@ -325,12 +327,16 @@ class Manager:
             entries_by_repo[key].append(entry)
 
         updated: list[CatalogEntry] = []
+        self.last_update_scan_checked = 0
+        self.last_update_scan_skipped = 0
         try:
             fetched: dict[str, tuple[object | None, object | None]] = {}
+            indexed_keys: set[str] = set()
             remaining_urls = list(repo_urls)
             if use_index and remaining_urls:
                 index = fetch_release_index(self.http, self.paths, progress=progress)
                 indexed = fresh_index_releases(index, remaining_urls)
+                indexed_keys.update(indexed)
                 fetched.update(indexed)
                 remaining_urls = [url for url in remaining_urls if url.lower() not in fetched]
                 if remaining_urls and not self.http.token and len(remaining_urls) > TOKENLESS_FALLBACK_MAX_REPOS:
@@ -338,6 +344,7 @@ class Manager:
                         "Skipping direct live fallback for %s unindexed repositories without a GitHub token",
                         len(remaining_urls),
                     )
+                    self.last_update_scan_skipped = len(remaining_urls)
                     remaining_urls = []
             if remaining_urls:
                 try:
@@ -357,6 +364,7 @@ class Manager:
                         ) from exc
                     raise
                 fetched.update(live_fetched)
+            self.last_update_scan_checked = len(fetched)
 
             for key, (release, prerelease) in fetched.items():
                 if release is None:
@@ -366,15 +374,37 @@ class Manager:
                 prerelease_raw = release_version_text(prerelease) if prerelease else ""
                 if not raw:
                     continue
+                from_index = key in indexed_keys
                 for entry in entries_by_repo.get(key, ()):
-                    latest[entry.primary_guid] = raw
-                    for guid in entry.guids:
-                        latest[guid] = raw
-                    entry.latest_raw = raw
-                    entry.latest_version = version_id(raw)
-                    entry.available = bool(entry.latest_version)
-                    entry.prerelease_raw = prerelease_raw
-                    updated.append(entry)
+                    if from_index:
+                        changed = False
+                        if not (entry.available and entry.latest_raw and not is_newer(raw, entry.latest_raw)):
+                            entry.latest_raw = raw
+                            entry.latest_version = version_id(raw)
+                            entry.available = bool(entry.latest_version)
+                            changed = True
+                        if entry.prerelease_raw and entry.latest_raw and not is_newer(entry.prerelease_raw, entry.latest_raw):
+                            entry.prerelease_raw = ""
+                            changed = True
+                        if prerelease_raw and is_newer(prerelease_raw, entry.latest_raw or ""):
+                            if not entry.prerelease_raw or is_newer(prerelease_raw, entry.prerelease_raw):
+                                entry.prerelease_raw = prerelease_raw
+                                changed = True
+                        if entry.latest_raw:
+                            latest[entry.primary_guid] = entry.latest_raw
+                            for guid in entry.guids:
+                                latest[guid] = entry.latest_raw
+                        if changed:
+                            updated.append(entry)
+                    else:
+                        latest[entry.primary_guid] = raw
+                        for guid in entry.guids:
+                            latest[guid] = raw
+                        entry.latest_raw = raw
+                        entry.latest_version = version_id(raw)
+                        entry.available = bool(entry.latest_version)
+                        entry.prerelease_raw = prerelease_raw
+                        updated.append(entry)
         finally:
             if updated:
                 store_scanned_versions(self.paths, updated)

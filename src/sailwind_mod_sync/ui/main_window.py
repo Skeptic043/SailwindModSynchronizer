@@ -1540,7 +1540,12 @@ class MainWindow(QMainWindow):
     def _mod_scan_finished(self, _result) -> None:
         self._clear_mod_scan()
         self._reload_views()
-        self.statusBar().showMessage("Update scan complete")
+        if self.manager.last_update_scan_skipped and not self.manager.last_update_scan_checked:
+            self.statusBar().showMessage("Update scan skipped: release index unavailable")
+        elif self.manager.last_update_scan_skipped:
+            self.statusBar().showMessage("Update scan partially complete")
+        else:
+            self.statusBar().showMessage("Update scan complete")
 
     def _mod_scan_failed(self, message: str) -> None:
         self._clear_mod_scan()
