@@ -105,6 +105,15 @@ RELEASE_LAYOUTS = [
         ),
     ),
     (
+        "DogEggz01/MoreDreams",
+        "DogEggz.MoreDreams",
+        "1.0.0",
+        "MoreDreams-1.0.0.zip",
+        (
+            "MoreDreams/MoreDreams.dll",
+        ),
+    ),
+    (
         "DogEggz01/Propeller",
         "DogEggz.JetPump",
         "1.2.1",

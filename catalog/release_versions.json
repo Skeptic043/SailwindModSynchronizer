@@ -783,5 +783,10 @@
     "guid": "com.airenelias.freehandcharting",
     "repo": "https://github.com/airenelias/SailwindMods",
     "version": "1.0.0"
+  },
+  {
+    "guid": "DogEggz.MoreDreams",
+    "repo": "https://github.com/DogEggz01/MoreDreams",
+    "version": "1.0.0"
   }
 ]
