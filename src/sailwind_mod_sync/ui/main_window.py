@@ -75,6 +75,7 @@ from sailwind_mod_sync.ui.links import help_text_to_html, open_web_url
 from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
 from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
+from sailwind_mod_sync.ui.primary_plugin_dialog import ask_primary_plugin
 from sailwind_mod_sync.ui.progress_dialog import BusyDialog
 from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button, pin_panel_button
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
@@ -1712,6 +1713,19 @@ class MainWindow(QMainWindow):
         """Ask on the GUI thread whether to move plugin folders no mod owns out of the way of ``guid``."""
         return bool(self._gui_call(self._ask_unowned_folders, guid, folders))
 
+    def _resolve_ambiguous_plugin(self, package_name: str, candidates) -> str | None:
+        """Ask on the GUI thread which plugin should represent a multi-plugin package."""
+        return self._gui_call(self._ask_ambiguous_plugin, package_name, candidates)
+
+    def _ask_ambiguous_plugin(self, package_name: str, candidates) -> str | None:
+        waiting = self._progress_timer.isActive()
+        self._progress_timer.stop()
+        try:
+            return ask_primary_plugin(package_name, candidates, QApplication.activeModalWidget() or self)
+        finally:
+            if waiting:
+                self._progress_timer.start(PROGRESS_DIALOG_DELAY_MS)
+
     def _ask_unowned_folders(self, guid: str, folders: list[str]) -> bool:
         name = self.manager.mod_display_name(guid)
         listed = "\n".join(f"• {folder}" for folder in folders)
@@ -2148,6 +2162,7 @@ class MainWindow(QMainWindow):
                 imported.append(self.manager.import_local_mod(
                     path, pack_id, progress=progress, resolve_conflicts=self._resolve_file_conflicts,
                     resolve_unowned_folders=self._resolve_unowned_folders,
+                    resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
                 ))
             return imported
 
