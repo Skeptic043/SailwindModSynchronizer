@@ -21,6 +21,7 @@ from sailwind_mod_sync.catalog.custom import (
     upsert_custom_entry,
 )
 from sailwind_mod_sync.catalog.github import (
+    batch_latest_releases,
     canonicalize_repo_url,
     download_release_asset,
     fetch_readme,
@@ -303,57 +304,59 @@ class Manager:
         if not live:
             return latest
 
-        seen_repos: set[str] = set()
+        entries_by_repo: dict[str, list[CatalogEntry]] = {}
+        repo_urls: list[str] = []
+        for entry in self.catalog:
+            try:
+                canonical = canonicalize_repo_url(entry.repo)
+            except ValueError:
+                continue
+            key = canonical.lower()
+            if key not in entries_by_repo:
+                entries_by_repo[key] = []
+                repo_urls.append(canonical)
+            entries_by_repo[key].append(entry)
+
         updated: list[CatalogEntry] = []
         try:
-            for entry in self.catalog:
-                if entry.repo in seen_repos:
+            try:
+                fetched = batch_latest_releases(
+                    self.http,
+                    repo_urls,
+                    paths=self.paths,
+                    progress=progress,
+                    fallback=latest_releases,
+                    raise_on_401=bool(self.config.token()),
+                )
+            except HttpError as exc:
+                if exc.status_code == 401 and self.config.token():
+                    raise TokenAuthError(
+                        "Your GitHub token is invalid or expired (GitHub returned HTTP 401). "
+                        "Fix it in Settings."
+                    ) from exc
+                raise
+
+            for key, (release, prerelease) in fetched.items():
+                if release is None:
+                    log.warning("Live update check found no release with a .zip or .dll for %s", key)
                     continue
-                seen_repos.add(entry.repo)
-                raw, prerelease = self._scan_latest_release(entry, progress)
+                raw = release_version_text(release)
+                prerelease_raw = release_version_text(prerelease) if prerelease else ""
                 if not raw:
                     continue
-                latest[entry.primary_guid] = raw
-                for guid in entry.guids:
-                    latest[guid] = raw
-                entry.latest_raw = raw
-                entry.latest_version = version_id(raw)
-                entry.available = bool(entry.latest_version)
-                entry.prerelease_raw = prerelease
-                updated.append(entry)
+                for entry in entries_by_repo.get(key, ()):
+                    latest[entry.primary_guid] = raw
+                    for guid in entry.guids:
+                        latest[guid] = raw
+                    entry.latest_raw = raw
+                    entry.latest_version = version_id(raw)
+                    entry.available = bool(entry.latest_version)
+                    entry.prerelease_raw = prerelease_raw
+                    updated.append(entry)
         finally:
             if updated:
                 store_scanned_versions(self.paths, updated)
         return latest
-
-    def _scan_latest_release(self, entry: CatalogEntry, progress: ProgressFn | None) -> tuple[str, str]:
-        """Return the version of the entry's release to install and of a newer prerelease ("" for none),
-        or two "" when the repository cannot be checked.
-
-        Raises:
-            TokenAuthError: GitHub rejected the configured token.
-        """
-        try:
-            parse_repo_url(entry.repo)
-        except ValueError:
-            return "", ""
-        try:
-            release, prerelease = latest_releases(self.http, entry.repo, paths=self.paths, progress=progress)
-        except HttpError as exc:
-            if exc.status_code == 401 and self.config.token():
-                raise TokenAuthError(
-                    "Your GitHub token is invalid or expired (GitHub returned HTTP 401). "
-                    "Fix it in Settings."
-                ) from exc
-            log.warning("Live update check failed for %s: %s", entry.repo, exc)
-            return "", ""
-        except Exception as exc:
-            log.warning("Live update check failed for %s: %s", entry.repo, exc)
-            return "", ""
-        if release is None:
-            log.warning("Live update check found no release with a .zip or .dll for %s", entry.repo)
-            return "", ""
-        return release_version_text(release), release_version_text(prerelease) if prerelease else ""
 
     def add_catalog_repo(self, repo_url: str, progress: ProgressFn | None = None) -> list[CatalogEntry]:
         repo = canonicalize_repo_url(repo_url)
