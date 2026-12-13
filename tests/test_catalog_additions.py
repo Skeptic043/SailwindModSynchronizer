@@ -37,8 +37,8 @@ RELEASE_LAYOUTS = [
     (
         "airenelias/SailwindMods",
         "com.airenelias.freehandcharting",
-        "1.0.0",
-        "FreehandCharting-1.0.0.zip",
+        "1.0.1",
+        "FreehandCharting-1.0.1.zip",
         (
             "BepInEx/plugins/FreehandCharting/FreehandCharting.dll",
             "BepInEx/plugins/FreehandCharting/FreehandCharting.assets",
@@ -205,8 +205,8 @@ RELEASE_LAYOUTS = [
     (
         "Skeptic043/Chartroom-at-Sea",
         "com.skeptic043.sailwind.chartroomatsea",
-        "v0.2.5",
-        "ChartroomAtSea-0.2.5.zip",
+        "v0.3.6",
+        "ChartroomAtSea-0.3.6.zip",
         (
             "manifest.json",
             "README.md",
