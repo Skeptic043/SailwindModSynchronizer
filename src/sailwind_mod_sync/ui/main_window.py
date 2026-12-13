@@ -232,6 +232,9 @@ class MainWindow(QMainWindow):
         self._pending_catalog: list | None = None
         self._library_view_dirty = True
         self._pending_prefetch_pack_id: str | None = None
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.timeout.connect(self._run_pending_plugin_prefetch)
         self._gui_call = GuiCall(self)
 
         self._updates_hint = QLabel(self.statusBar())
@@ -711,10 +714,12 @@ class MainWindow(QMainWindow):
 
     def _schedule_pack_plugin_prefetch(self, pack_id: str) -> None:
         self._pending_prefetch_pack_id = pack_id
-        QTimer.singleShot(250, lambda pid=pack_id: self._prefetch_pack_plugins(pid))
+        self._prefetch_timer.start(250)
 
-    def _prefetch_pack_plugins(self, pack_id: str) -> None:
-        if self._quitting or self._pending_prefetch_pack_id != pack_id:
+    def _run_pending_plugin_prefetch(self) -> None:
+        pack_id = self._pending_prefetch_pack_id
+        self._pending_prefetch_pack_id = None
+        if self._quitting or not pack_id:
             return
         # Reading every mod's DLLs takes seconds in a large pack; do it after the UI paints so removing/disabling doesn't wait.
         threading.Thread(
