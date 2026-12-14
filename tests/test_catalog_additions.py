@@ -1124,11 +1124,34 @@ RELEASE_LAYOUTS = [
             "BreathingLateens/BreathingLateens.dll",
         ),
     ),
+    # Representative files per top-level subtree of the 597-file release ZIP.
+    (
+        "Regnion/Swan-class_Sloop-of-War",
+        "com.swan.ship",
+        "1.0.0",
+        "Swan_Release_1.0.zip",
+        (
+            "Swan/Swan.dll",
+            "Swan/Sounds/swan_bell.wav",
+            "Swan/Textures/swan_atlas.png",
+            "Swan/Textures/Flags/README.txt",
+            "Swan/bundles/jollyboat",
+            "Swan/bundles/jollyboat_data.txt",
+            "Swan/parts/index.json",
+            "Swan/parts/toggles.json",
+            "Swan/parts/hull_core/info.txt",
+            "Swan/README.md",
+            "Swan/SWAN_FEATURES.md",
+            "Swan/LICENSE.txt",
+            "Swan/Flags_README.txt",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
     # These releases put the parseable version in the name and use non-versioned tags.
     "BryanP-JP19/SailwindSeaLifeMod": "release",
+    "Regnion/Swan-class_Sloop-of-War": "ship",
 }
 
 FIXED_PLUGIN_FOLDERS = {
@@ -1152,6 +1175,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "Viking-D-Mike/ThrowingHooks": "GarfioMod",
     "FluffyJesus/Terra_Incognita": "TerraIncognita",
     "Skeptic043/Sailwind-HelmVR": "HelmVR",
+    "Regnion/Swan-class_Sloop-of-War": "Swan",
 }
 
 

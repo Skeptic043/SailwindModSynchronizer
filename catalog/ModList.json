@@ -946,5 +946,11 @@
     "repo": "https://github.com/DogEggz01/MoreDreams",
     "name": "More Dreams",
     "plugin_folders": ["MoreDreams"]
+  },
+  {
+    "guid": "com.swan.ship",
+    "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
+    "name": "Swan-class Sloop-of-War",
+    "plugin_folders": ["Swan"]
   }
 ]
