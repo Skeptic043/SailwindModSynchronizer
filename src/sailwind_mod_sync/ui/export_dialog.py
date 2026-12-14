@@ -17,10 +17,15 @@ class ExportKind(Enum):
     RECIPE = "recipe"
     BUNDLE = "bundle"
     FULL = "full"
+    MOD_LIST = "mod_list"
 
     @property
     def suffix(self) -> str:
-        return ".json" if self is ExportKind.RECIPE else ".zip"
+        if self is ExportKind.RECIPE:
+            return ".json"
+        if self is ExportKind.MOD_LIST:
+            return ".txt"
+        return ".zip"
 
 
 _CHOICES = [
@@ -40,6 +45,12 @@ _CHOICES = [
         ExportKind.RECIPE,
         "Recipe only",
         "A small .json list of mods and versions. Everything is downloaded on import.",
+    ),
+    (
+        ExportKind.MOD_LIST,
+        "Mod list",
+        "A plain .txt file with the pack name and an alphabetical list of mod names, "
+        "with disabled mods marked. Not importable.",
     ),
 ]
 

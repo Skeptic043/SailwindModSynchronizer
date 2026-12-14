@@ -1110,6 +1110,108 @@ def test_copy_pack_puts_share_text_on_clipboard(paths: AppPaths) -> None:
     app.processEvents()
 
 
+def test_export_dialog_includes_mod_list_txt_option() -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from sailwind_mod_sync.ui.export_dialog import ExportDialog, ExportKind
+
+    app = QApplication.instance() or QApplication([])
+    dialog = ExportDialog("Crew Night")
+    try:
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert buttons is not None
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok_button.text() == "Choose file…"
+
+        mod_list_id = next(idx for idx, kind in dialog._kinds.items() if kind is ExportKind.MOD_LIST)
+        dialog._group.button(mod_list_id).setChecked(True)
+        assert dialog.kind() is ExportKind.MOD_LIST
+        assert dialog.kind().suffix == ".txt"
+        assert ok_button.text() == "Choose file…"
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    app.processEvents()
+
+
+def test_export_pack_mod_list_writes_txt_and_skips_empty_pack(paths: AppPaths, tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog, QFileDialog
+
+    from sailwind_mod_sync.http_util import HttpClient
+    from sailwind_mod_sync.manager import Manager
+    from sailwind_mod_sync.ui.export_dialog import ExportDialog, ExportKind
+    from sailwind_mod_sync.ui.main_window import MainWindow
+
+    class _NoHttp(HttpClient):
+        def __init__(self) -> None:
+            self.token = ""
+            self._owns_client = False
+            self._client = None
+
+        def close(self) -> None:
+            return None
+
+    app = QApplication.instance() or QApplication([])
+    manager = Manager(paths=paths, config=AppConfig(check_for_updates=False), http=_NoHttp())
+    manager.catalog = [
+        _catalog_entry(),
+        CatalogEntry(
+            repo="https://github.com/example/anchor",
+            guids=["com.example.anchor"],
+            primary_guid="com.example.anchor",
+            name="Anchor Helper",
+            latest_raw="v1.0.0",
+            latest_version="1.0.0",
+            available=True,
+        ),
+    ]
+    pack = manager.packs.create("Clipboard Crew")
+    manager.packs.upsert_mod(
+        pack.id,
+        PinnedMod(guid="com.example.mod", version="1.2.0", repo="https://github.com/example/mod"),
+    )
+    manager.packs.upsert_mod(
+        pack.id,
+        PinnedMod(guid="com.example.anchor", version="1.0.0", enabled=False),
+    )
+    empty = manager.packs.create("Empty Crew")
+
+    monkeypatch.setattr(ExportDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(ExportDialog, "kind", lambda self: ExportKind.MOD_LIST)
+
+    picked = tmp_path / "my-mods"
+    dialog_calls: list[tuple[str, str]] = []
+
+    def fake_save_dialog(_parent, _title, suggested, file_filter):
+        dialog_calls.append((suggested, file_filter))
+        return str(picked), file_filter
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fake_save_dialog)
+
+    window = MainWindow(manager)
+    try:
+        window._reload_packs(select_id=pack.id)
+        window._export_pack()
+        expected_dest = picked.with_suffix(".txt")
+        assert dialog_calls == [(f"{pack.id}.txt", "Text file (*.txt)")]
+        assert expected_dest.read_text(encoding="utf-8") == (
+            "Clipboard Crew\n"
+            "- Anchor Helper (disabled)\n"
+            "- mod\n"
+        )
+        assert f"Exported {expected_dest}" in window.statusBar().currentMessage()
+
+        window._reload_packs(select_id=empty.id)
+        window._export_pack()
+        assert len(dialog_calls) == 1
+        assert window.statusBar().currentMessage() == "Pack has no mods to export"
+    finally:
+        window.close()
+        window.deleteLater()
+        manager.close()
+    app.processEvents()
+
+
 def test_pack_view_shows_associate_when_repo_missing() -> None:
     app = QApplication.instance() or QApplication([])
     view = PackView()

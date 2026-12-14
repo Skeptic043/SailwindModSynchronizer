@@ -2041,6 +2041,37 @@ class Manager:
     def share_pack_text(self, pack_id: str) -> str:
         return encode_pack_share(self.packs.get(pack_id))
 
+    def mod_list_text(self, pack_id: str) -> str:
+        pack = self.packs.get(pack_id)
+        if not pack.mods:
+            return ""
+        library_entries = self.library.list_mods()
+        packs = [pack]
+        entries: list[tuple[str, bool]] = []
+        for mod in pack.mods:
+            name = self.mod_display_name(
+                mod.guid,
+                plugin_folders=mod.plugin_folders or None,
+                repo=mod.repo,
+                library_entries=library_entries,
+                packs=packs,
+            )
+            entries.append((name, mod.enabled))
+        entries.sort(key=lambda item: (item[0].casefold(), item[0]))
+        lines = [pack.name]
+        for name, enabled in entries:
+            lines.append(f"- {name}" if enabled else f"- {name} (disabled)")
+        return "\n".join(lines)
+
+    def export_mod_list(self, pack_id: str, dest: Path) -> Path:
+        text = self.mod_list_text(pack_id)
+        if not text:
+            raise ValueError("Pack has no mods to export")
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text + "\n", encoding="utf-8")
+        return dest
+
     def import_pack(self, path: Path, progress: ProgressFn | None = None) -> ModPack:
         path = Path(path)
         with log_duration(log, f"import pack {path}"):

@@ -1050,13 +1050,29 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         kind = dialog.kind()
-        file_filter = "ModPack JSON (*.json)" if kind is ExportKind.RECIPE else "ModPack bundle (*.zip)"
+        if kind is ExportKind.MOD_LIST and not pack.mods:
+            self.statusBar().showMessage("Pack has no mods to export")
+            return
+        if kind is ExportKind.RECIPE:
+            file_filter = "ModPack JSON (*.json)"
+        elif kind is ExportKind.MOD_LIST:
+            file_filter = "Text file (*.txt)"
+        else:
+            file_filter = "ModPack bundle (*.zip)"
         path, _ = QFileDialog.getSaveFileName(self, "Export ModPack", f"{pack.id}{kind.suffix}", file_filter)
         if not path:
             return
         dest = Path(path)
         if dest.suffix.lower() != kind.suffix:
             dest = dest.with_suffix(kind.suffix)
+        if kind is ExportKind.MOD_LIST:
+            try:
+                self.manager.export_mod_list(pack_id, dest)
+            except Exception as exc:
+                QMessageBox.critical(self, "Export failed", str(exc))
+                return
+            self.statusBar().showMessage(f"Exported {dest}")
+            return
         if kind is ExportKind.RECIPE:
             try:
                 self.manager.export_pack(pack_id, dest)
