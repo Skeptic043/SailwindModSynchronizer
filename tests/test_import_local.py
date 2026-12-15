@@ -3,6 +3,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from sailwind_mod_sync.config import AppConfig
 from sailwind_mod_sync.game.scan_plugins import discover_local_file
 from sailwind_mod_sync.http_util import HttpClient
@@ -128,3 +130,134 @@ def test_import_summary_names_replaced_version() -> None:
     assert _import_summary(pinned, "1.4.1-beta.10") == (
         "Replaced com.AugSphere.BetterDrag 1.4.1-beta.10 with 1.4.1-beta.11"
     )
+
+
+def test_import_local_ambiguous_package_selects_primary_keeps_companions_and_tracks_guids(
+    paths: AppPaths, tmp_path: Path
+) -> None:
+    import pytest
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    archive = tmp_path / "MysteryBundle.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("Bundle/Alpha.dll", managed_dll((("com.example.alpha", "Alpha", "1.0.0"),)))
+        zf.writestr("Bundle/Beta.dll", managed_dll((("com.example.beta", "Beta", "2.0.0"),)))
+        zf.writestr("Bundle/extra.txt", b"companion asset")
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+
+    # Cancelling the selection aborts without touching the pack.
+    with pytest.raises(ChangeCancelled):
+        manager.import_local_mod(archive, pack.id, resolve_ambiguous_plugin=lambda _name, _cands: None)
+    assert manager.packs.get(pack.id).mods == []
+
+    # Selecting Beta imports under Beta's GUID while keeping Alpha.dll and extra.txt.
+    seen_candidates: list[str] = []
+
+    def pick_beta(package_name: str, candidates) -> str:
+        assert package_name == "MysteryBundle.zip"
+        seen_candidates.extend(c.guid for c in candidates)
+        return "com.example.beta"
+
+    pinned = manager.import_local_mod(archive, pack.id, resolve_ambiguous_plugin=pick_beta)
+    assert seen_candidates == ["com.example.alpha", "com.example.beta"]
+    assert pinned.guid == "com.example.beta"
+    assert pinned.version == "2.0.0"
+
+    plugins_dir = manager.packs.plugins_dir(pack.id)
+    assert (plugins_dir / "Bundle" / "Alpha.dll").is_file()
+    assert (plugins_dir / "Bundle" / "Beta.dll").is_file()
+    assert (plugins_dir / "Bundle" / "extra.txt").is_file()
+
+    # Both primary and companion GUIDs are tracked as providers for dependency/conflict checks.
+    pins = manager.packs.get(pack.id).mods
+    providers = manager._pack_providers(pins, manager._downloaded_keys(pins))
+    assert "com.example.beta" in providers
+    assert "com.example.alpha" in providers
+    assert providers["com.example.alpha"].pin_guid == "com.example.beta"
+    assert providers["com.example.alpha"].version == "1.0.0"
+    manager.close()
+
+
+def test_import_local_age_of_exploration_conflicting_versions_keeps_archive_version_as_provider(
+    paths: AppPaths, tmp_path: Path
+) -> None:
+    from plugin_metadata_fixture import managed_dll
+
+    archive = tmp_path / "AgeOfExploration-0.3.1.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(
+            "AgeOfExploration/AgeOfExploration.dll",
+            managed_dll(
+                (
+                    ("com.example.aoe", "Age of Exploration", "0.2.1"),
+                    ("com.example.aoe", "Age of Exploration", "0.3.0"),
+                )
+            ),
+        )
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+    pinned = manager.import_local_mod(archive, pack.id)
+    assert pinned.guid == "com.example.aoe"
+    assert pinned.version == "0.3.1"
+    pins = manager.packs.get(pack.id).mods
+    providers = manager._pack_providers(pins, manager._downloaded_keys(pins))
+    assert providers["com.example.aoe"].version == "0.3.1"
+    manager.close()
+
+
+def test_primary_plugin_dialog_returns_selected_guid_or_none(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from sailwind_mod_sync.game.scan_plugins import DiscoveredPlugin
+    from sailwind_mod_sync.ui.primary_plugin_dialog import PrimaryPluginDialog
+
+    QApplication.instance() or QApplication([])
+    candidates = (
+        DiscoveredPlugin("Alpha", "com.example.alpha", "1.0.0", "1.0.0", [tmp_path / "a.zip"]),
+        DiscoveredPlugin("Beta", "com.example.beta", "2.0.0", "2.0.0", [tmp_path / "a.zip"]),
+    )
+    dialog = PrimaryPluginDialog("MysteryBundle.zip", candidates)
+    assert dialog.selected_guid() == "com.example.alpha"
+    dialog.list_widget.setCurrentRow(1)
+    assert dialog.selected_guid() == "com.example.beta"
+    dialog.close()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        ("First.dll", "Second.dll"),
+        ("FolderA/First.dll", "FolderB/Second.dll"),
+    ],
+)
+def test_import_local_rejects_duplicate_guid_across_archive_units(
+    paths: AppPaths, tmp_path: Path, entries: tuple[str, str]
+) -> None:
+    from sailwind_mod_sync.game.scan_plugins import AmbiguousPluginError
+    from plugin_metadata_fixture import managed_dll
+
+    archive = tmp_path / "DuplicateGuidBundle.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(entries[0], managed_dll((("com.example.dup", "Dup One", "1.0.0"),)))
+        zf.writestr(entries[1], managed_dll((("com.example.dup", "Dup Two", "2.0.0"),)))
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+    resolver_called = False
+
+    def should_not_prompt(_name: str, _candidates) -> str:
+        nonlocal resolver_called
+        resolver_called = True
+        return "com.example.dup"
+
+    with pytest.raises(AmbiguousPluginError, match=r"Duplicate plugin GUID com\.example\.dup"):
+        manager.import_local_mod(archive, pack.id, resolve_ambiguous_plugin=should_not_prompt)
+    assert not resolver_called
+    assert manager.packs.get(pack.id).mods == []
+    manager.close()
+
+
+

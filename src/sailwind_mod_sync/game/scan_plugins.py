@@ -38,6 +38,17 @@ SUGGEST_SCORE = 12
 class AmbiguousPluginError(ValueError):
     """A file or folder declares more than one plugin and cannot be one mod."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        candidates: tuple[DiscoveredPlugin, ...] = (),
+        unit_name: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.candidates = candidates
+        self.unit_name = unit_name
+
 
 @dataclass
 class DiscoveredPlugin:
@@ -49,24 +60,36 @@ class DiscoveredPlugin:
     repo: str = ""
     source: str = ""
     declared_identity: bool = False
+    declared_version: bool = False
+
+
+@dataclass(frozen=True)
+class _DeclaredGroup:
+    guid: str
+    name: str
+    version: str
+    version_authoritative: bool
 
 
 @dataclass(frozen=True)
 class PluginScanResult:
     discovered: tuple[DiscoveredPlugin, ...]
     skipped_plugins: tuple[str, ...] = ()
+    skipped_errors: tuple[AmbiguousPluginError, ...] = ()
 
 
 def scan_plugins_dir(
     plugins_dir: Path,
     catalog: list[CatalogEntry] | None = None,
     log_path: Path | None = None,
+    hints: tuple[str, ...] = (),
 ) -> PluginScanResult:
     catalog = catalog or []
     log_versions = parse_load_versions(log_path) if log_path and log_path.exists() else {}
     log_guids = parse_log_guids(log_path) if log_path and log_path.exists() else {}
     discovered: list[DiscoveredPlugin] = []
     skipped: list[str] = []
+    skipped_errors: list[AmbiguousPluginError] = []
     if not plugins_dir.is_dir():
         return PluginScanResult(())
     for child in sorted(plugins_dir.iterdir(), key=lambda p: p.name.lower()):
@@ -83,14 +106,15 @@ def scan_plugins_dir(
         else:
             continue
         try:
-            unit = _from_unit(name, [child], dlls, catalog, log_versions, log_guids)
+            unit = _from_unit(name, [child], dlls, catalog, log_versions, log_guids, hints=hints)
         except AmbiguousPluginError as exc:
             log.warning("Skipping %s", exc)
             skipped.append(str(exc))
+            skipped_errors.append(exc)
             continue
         if unit:
             discovered.append(unit)
-    return PluginScanResult(tuple(discovered), tuple(skipped))
+    return PluginScanResult(tuple(discovered), tuple(skipped), tuple(skipped_errors))
 
 
 def discover_local_file(
@@ -104,8 +128,13 @@ def discover_local_file(
         raise FileNotFoundError(path)
     suffix = path.suffix.lower()
     if suffix == ".dll":
-        unit = _from_unit(path.stem, [path], [path], catalog, {}, {},
-                          loose_guid=True, hints=hints)
+        try:
+            unit = _from_unit(path.stem, [path], [path], catalog, {}, {},
+                              loose_guid=True, hints=hints)
+        except AmbiguousPluginError as exc:
+            for candidate in exc.candidates:
+                _refine_local_identity(candidate, path)
+            raise
         if unit is None:
             return []
         _refine_local_identity(unit, path)
@@ -149,6 +178,69 @@ def extract_guids(dll_path: Path, *, loose: bool = False) -> list[str]:
     return seen
 
 
+def _group_declared_plugins(inspected: list[tuple[Path, object]], unit_name: str) -> list[_DeclaredGroup]:
+    by_guid: dict[str, list[tuple[Path, object]]] = {}
+    for dll, result in inspected:
+        for plugin in result.plugins:
+            by_guid.setdefault(plugin.guid, []).append((dll, plugin))
+    grouped: list[_DeclaredGroup] = []
+    for guid, items in by_guid.items():
+        assemblies = list(dict.fromkeys(dll for dll, _ in items))
+        if len(assemblies) > 1:
+            names = ", ".join(dll.name for dll in assemblies)
+            raise AmbiguousPluginError(
+                f"Duplicate plugin GUID {guid} found across multiple assemblies in {unit_name}: {names}.",
+                unit_name=unit_name,
+            )
+        versions = list(dict.fromkeys(plugin.version for _, plugin in items))
+        names = list(dict.fromkeys(plugin.name for _, plugin in items))
+        if len(names) > 1:
+            log.warning(
+                "Plugin %s in %s declares multiple names (%s); using %s",
+                guid,
+                assemblies[0].name,
+                ", ".join(names),
+                names[0],
+            )
+        if len(versions) > 1:
+            log.warning(
+                "Plugin %s in %s declares conflicting versions (%s); ignoring declared version",
+                guid,
+                assemblies[0].name,
+                ", ".join(versions),
+            )
+            grouped.append(_DeclaredGroup(guid=guid, name=names[0], version="", version_authoritative=False))
+        else:
+            grouped.append(_DeclaredGroup(guid=guid, name=names[0], version=versions[0], version_authoritative=True))
+    return grouped
+
+
+def _discovered_from_group(
+    group: _DeclaredGroup,
+    unit_name: str,
+    paths: list[Path],
+    catalog: list[CatalogEntry],
+    log_versions: dict[str, str],
+) -> DiscoveredPlugin:
+    # Catalog associates a download source, never changes declared identity.
+    entry = find_entry(catalog, group.guid)
+    if group.version_authoritative:
+        version = group.version
+    else:
+        version = _match_log_version(group.name, group.guid, log_versions) or _match_log_version(unit_name, group.guid, log_versions) or "0.0.0"
+    return DiscoveredPlugin(
+        name=group.name,
+        guid=group.guid,
+        version=version,
+        version_raw=version,
+        plugin_paths=list(paths),
+        repo=entry.repo if entry else "",
+        source=str(paths[0]),
+        declared_identity=True,
+        declared_version=group.version_authoritative,
+    )
+
+
 def _from_unit(
     name: str,
     paths: list[Path],
@@ -160,23 +252,19 @@ def _from_unit(
     hints: tuple[str, ...] = (),
 ) -> DiscoveredPlugin | None:
     inspected = [(dll, read_plugin_metadata(dll)) for dll in dlls]
-    declared = [plugin for _, result in inspected for plugin in result.plugins]
-    plugin = _primary_plugin(declared, name, hints)
-    if len(declared) > 1 and plugin is None:
-        identities = ", ".join(f"{item.name} ({item.guid})" for item in declared)
+    grouped = _group_declared_plugins(inspected, name)
+    plugin = _primary_plugin(grouped, name, hints)
+    if len(grouped) > 1 and plugin is None:
+        identities = ", ".join(f"{item.name} ({item.guid})" for item in grouped)
+        candidates = tuple(_discovered_from_group(item, name, paths, catalog, log_versions) for item in grouped)
         raise AmbiguousPluginError(
             f"Multiple plugin identities found in {name}: {identities}. "
-            "Import a package containing one plugin per file or folder."
+            "Import a package containing one plugin per file or folder.",
+            candidates=candidates,
+            unit_name=name,
         )
     if plugin is not None:
-        # Catalog associates a download source, never changes declared identity.
-        entry = find_entry(catalog, plugin.guid)
-        return DiscoveredPlugin(
-            name=plugin.name, guid=plugin.guid, version=plugin.version,
-            version_raw=plugin.version, plugin_paths=paths,
-            repo=entry.repo if entry else "", source=str(paths[0]),
-            declared_identity=True,
-        )
+        return _discovered_from_group(plugin, name, paths, catalog, log_versions)
     dlls = [dll for dll, result in inspected if result.status == "unsupported"]
     if not dlls:
         return None
@@ -386,10 +474,18 @@ def _label_keys(label: str) -> set[str]:
     text = (label or "").strip()
     if not text:
         return set()
-    keys = {_norm(text)}
-    stripped = _VERSION_SUFFIX.sub("", text).strip(" -_")
-    if stripped:
-        keys.add(_norm(stripped))
+    variants = [text]
+    if "/" in text:
+        tail = text.rstrip("/").rsplit("/", 1)[-1]
+        if tail:
+            variants.append(tail)
+    keys: set[str] = set()
+    for item in variants:
+        base = re.sub(r"\.(?:zip|dll)$", "", item, flags=re.IGNORECASE)
+        keys.add(_norm(base))
+        stripped = _VERSION_SUFFIX.sub("", base).strip(" -_")
+        if stripped:
+            keys.add(_norm(stripped))
     return {key for key in keys if key}
 
 
@@ -447,10 +543,30 @@ def _discover_zip(
         _strip_junk(root)
         source = _unwrap_single_root(root)
         plugins, _patchers = _find_bepinex_folders(source)
-        scan = scan_plugins_dir(plugins or source, catalog=catalog)
+        scan = scan_plugins_dir(plugins or source, catalog=catalog, hints=archive_hints)
         if scan.skipped_plugins:
+            if len(scan.skipped_errors) == 1 and not scan.discovered and scan.skipped_errors[0].candidates:
+                err = scan.skipped_errors[0]
+                for candidate in err.candidates:
+                    _refine_local_identity(candidate, path)
+                    candidate.plugin_paths = [path]
+                    candidate.source = str(path)
+                raise AmbiguousPluginError(str(err), candidates=err.candidates, unit_name=err.unit_name)
             raise AmbiguousPluginError("\n\n".join(scan.skipped_plugins))
         found = scan.discovered
+        by_guid: dict[str, list[DiscoveredPlugin]] = {}
+        for unit in found:
+            if unit.declared_identity and unit.guid:
+                by_guid.setdefault(unit.guid.casefold(), []).append(unit)
+        duplicates = [units for units in by_guid.values() if len(units) > 1]
+        if duplicates:
+            messages = []
+            for units in duplicates:
+                sources = ", ".join(item.plugin_paths[0].name if item.plugin_paths else item.name for item in units)
+                messages.append(
+                    f"Duplicate plugin GUID {units[0].guid} found across multiple assemblies in {path.name}: {sources}."
+                )
+            raise AmbiguousPluginError("\n\n".join(messages), unit_name=path.name)
         refined: list[DiscoveredPlugin] = []
         for unit in found:
             dlls = []
@@ -491,6 +607,12 @@ def _refine_local_identity(unit: DiscoveredPlugin, path: Path) -> None:
         if chosen:
             unit.version = chosen
             unit.version_raw = chosen
+    elif not unit.declared_version:
+        # Conflicting declared versions in one assembly are not authoritative; use archive/file version if present.
+        file_parts = version_parts(path.stem)
+        if file_parts and file_parts.core_text:
+            unit.version = file_parts.core_text
+            unit.version_raw = file_parts.core_text
     prerelease = _file_prerelease(path, unit.version)
     if prerelease:
         unit.version = parse_mod_version(prerelease) or prerelease

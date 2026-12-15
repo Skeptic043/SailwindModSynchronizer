@@ -52,7 +52,15 @@ from sailwind_mod_sync.game.wait_window import linux_game_process_running, windo
 from sailwind_mod_sync.game.detect import detect_game_path, resolve_game_dir
 from sailwind_mod_sync.game.launch import launch_modded, launch_vanilla
 from sailwind_mod_sync.game.plugin_metadata import PluginMetadata, folder_plugins, outside_dependencies
-from sailwind_mod_sync.game.scan_plugins import declares_guid, discover_local_file, is_guessed_guid, scan_plugins_dir
+from sailwind_mod_sync.game.scan_plugins import (
+    AmbiguousPluginError,
+    DiscoveredPlugin,
+    _primary_plugin,
+    declares_guid,
+    discover_local_file,
+    is_guessed_guid,
+    scan_plugins_dir,
+)
 from sailwind_mod_sync.game.vr_settings import restore_flat_settings
 from sailwind_mod_sync.http_util import HttpClient, HttpError, ProgressFn
 from sailwind_mod_sync.library.aliases import load_aliases, save_aliases
@@ -118,6 +126,8 @@ log = logging.getLogger(__name__)
 UnownedFolderResolver = Callable[[str, list[str]], bool]
 # Asked with what adding a mod still needs: True adds those mods too, False adds the mod alone, None cancels.
 DependencyResolver = Callable[[DependencyPlan], "bool | None"]
+# Asked with the package name and candidate plugins when a package declares several mods; returns chosen GUID or None.
+AmbiguousPluginResolver = Callable[[str, tuple[DiscoveredPlugin, ...]], "str | None"]
 
 
 def add_dependencies(plan: DependencyPlan) -> bool:
@@ -1021,10 +1031,16 @@ class Manager:
         """
         providers: dict[str, Provider] = {}
         for pin in pins:
-            # A plugin's declared version wins over the release number for the pin's own GUID.
+            # A plugin's declared version wins over the release number when all declarations of that GUID agree.
             provided = {pin.guid.casefold(): pin.version}
-            provided.update((plugin.guid.casefold(), plugin.version)
-                            for plugin in self._artifact_plugins(pin.guid, keys[pin.guid]))
+            by_guid: dict[str, set[str]] = {}
+            for plugin in self._artifact_plugins(pin.guid, keys[pin.guid]):
+                by_guid.setdefault(plugin.guid.casefold(), set()).add(plugin.version)
+            for provided_guid, versions in by_guid.items():
+                if len(versions) == 1:
+                    provided[provided_guid] = next(iter(versions))
+                elif provided_guid not in provided:
+                    provided[provided_guid] = ""
             for provided_guid, version in provided.items():
                 providers[provided_guid] = Provider(pin.guid, pin.enabled, version)
         return providers
@@ -1268,15 +1284,38 @@ class Manager:
         guid: str | None = None,
         resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
+        resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
     ) -> PinnedMod:
         self.packs.check_recovery(pack_id)
         path = Path(path)
         if progress:
             progress(f"Reading {path.name}…")
-        found = discover_local_file(path, self.catalog)
-        if not found:
-            raise ValueError(f"No plugin DLL found in {path.name}")
-        plugin = found[0]
+        try:
+            found = discover_local_file(path, self.catalog)
+        except AmbiguousPluginError as exc:
+            plugin = self._select_ambiguous_plugin(
+                path.name, exc.candidates, guid=guid, resolver=resolve_ambiguous_plugin, error=exc,
+            )
+        else:
+            if not found:
+                raise ValueError(f"No plugin DLL found in {path.name}")
+            if len(found) == 1:
+                plugin = found[0]
+            else:
+                picked = _primary_plugin(found, path.stem, ())
+                if picked is not None:
+                    plugin = picked
+                else:
+                    identities = ", ".join(f"{item.name} ({item.guid})" for item in found)
+                    err = AmbiguousPluginError(
+                        f"Multiple plugin identities found in {path.name}: {identities}. "
+                        "Import a package containing one plugin per file or folder.",
+                        candidates=tuple(found),
+                        unit_name=path.name,
+                    )
+                    plugin = self._select_ambiguous_plugin(
+                        path.name, tuple(found), guid=guid, resolver=resolve_ambiguous_plugin, error=err,
+                    )
         pack = self.packs.get(pack_id)
         use_guid = guid or plugin.guid
         use_version = plugin.version
@@ -1334,6 +1373,32 @@ class Manager:
                 resolve_unowned_folders=resolve_unowned_folders,
             )
             return pinned
+
+    def _select_ambiguous_plugin(
+        self,
+        package_name: str,
+        candidates: tuple[DiscoveredPlugin, ...],
+        *,
+        guid: str | None,
+        resolver: AmbiguousPluginResolver | None,
+        error: AmbiguousPluginError,
+    ) -> DiscoveredPlugin:
+        if not candidates:
+            raise error
+        if guid:
+            matched = next((item for item in candidates if item.guid == guid), None)
+            if matched is not None:
+                return matched
+            raise error
+        if resolver is None:
+            raise error
+        picked = resolver(package_name, candidates)
+        if not picked:
+            raise ChangeCancelled(f"Cancelled importing {package_name}")
+        matched = next((item for item in candidates if item.guid == picked), None)
+        if matched is None:
+            raise error
+        return matched
 
     def update_mod(
         self, pack_id: str, guid: str, progress: ProgressFn | None = None,
