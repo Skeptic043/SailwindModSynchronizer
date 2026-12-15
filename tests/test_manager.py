@@ -223,6 +223,54 @@ def test_import_pack_text_creates_new_pack(paths: AppPaths) -> None:
     manager.close()
 
 
+def test_mod_list_text_and_export_writes_sorted_txt(paths: AppPaths, tmp_path: Path) -> None:
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    manager.catalog = [
+        CatalogEntry(
+            repo="https://github.com/example/zebra",
+            guids=["com.example.zebra"],
+            primary_guid="com.example.zebra",
+            name="Zebra Mod",
+            latest_raw="v1.0.0",
+            latest_version="1.0.0",
+            available=True,
+        ),
+        CatalogEntry(
+            repo="https://github.com/example/beta",
+            guids=["com.example.beta"],
+            primary_guid="com.example.beta",
+            name="Beta Mod",
+            latest_raw="v1.0.0",
+            latest_version="1.0.0",
+            available=True,
+        ),
+    ]
+    pack = manager.packs.create("Crew Night")
+    manager.packs.upsert_mod(pack.id, PinnedMod(guid="com.example.zebra", version="1.0.0"))
+    manager.packs.upsert_mod(pack.id, PinnedMod(guid="com.example.unlisted", version="2.0.0", enabled=False))
+    manager.packs.upsert_mod(pack.id, PinnedMod(guid="com.example.beta", version="1.0.0"))
+    manager.set_mod_alias("com.example.unlisted", "alpha custom")
+    expected = (
+        "Crew Night\n"
+        "- alpha custom (disabled)\n"
+        "- Beta Mod\n"
+        "- Zebra Mod"
+    )
+    assert manager.mod_list_text(pack.id) == expected
+    dest = tmp_path / "crew-night.txt"
+    written = manager.export_mod_list(pack.id, dest)
+    assert written == dest
+    assert dest.read_text(encoding="utf-8") == expected + "\n"
+    empty = manager.packs.create("Empty Pack")
+    assert manager.mod_list_text(empty.id) == ""
+    try:
+        manager.export_mod_list(empty.id, tmp_path / "empty.txt")
+        assert False, "empty pack export should fail"
+    except ValueError as exc:
+        assert "no mods" in str(exc).lower()
+    manager.close()
+
+
 def test_import_pack_does_not_duplicate_existing_catalog_mod(paths: AppPaths, tmp_path: Path) -> None:
     manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
     manager.catalog = [
