@@ -1,5 +1,14 @@
 # Change Log
 
+## 0.11.0 (2026-12-14)
+
+- **Import Mod DLL/ZIP** also takes `.7z` and `.rar` files, and mods released on GitHub only as `.7z` or `.rar` can be installed and updated. RAR needs `bsdtar`, which Windows 10 (1803 and later), Windows 11 and SteamOS include; if it's missing, the app links to a help page.
+- Checking for mod updates is much faster: the app reads a shared release index, rebuilt every 2 hours, instead of asking GitHub about each mod. With a GitHub token, a full check asks GitHub about all mods at once.
+- The app starts faster with a large library.
+- **Export ModPack** can save a plain-text list of a pack's mods.
+- Packages that declare the same plugin twice, such as Age of Exploration, import correctly.
+- The catalog now lists 160 mods, adding Chartroom at Sea, Freehand Charting, More Dreams, Swan and Smart Lanterns, and 82 mods now point to their latest release, including Better Ports 1.1.2.
+
 ## 0.10.0 (2026-12-05)
 
 - **Install Modpack to Basegame**: pin one pack so starting Sailwind from Steam loads it. Use the blue **Install to Basegame** button or a pack's right-click menu. **Launch Vanilla** becomes **Launch Installed Pack**, and **Play** names the selected pack. On Linux, Sailwind needs the launch option `WINEDLLOVERRIDES="winhttp=n,b" %command%`.
