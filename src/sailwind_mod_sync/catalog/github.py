@@ -168,7 +168,7 @@ def pick_release_asset(
     if not usable:
         names = ", ".join(asset.name for asset in assets if asset.name) or "none"
         raise FileNotFoundError(
-            f"Release has no zip or dll download (files: {names}). "
+            f"Release has no zip, dll, 7z or rar download (files: {names}). "
             "This GitHub release only has source code, or no files at all."
         )
     guid_tail = guid.split(".")[-1].lower()
@@ -180,6 +180,8 @@ def pick_release_asset(
         points = 0
         if name.endswith(".zip"):
             points += 20
+        elif name.endswith((".7z", ".rar")):
+            points += 15  # repacked into a zip on download; a .zip of the same mod is still preferred
         if guid_tail and guid_tail in name:
             points += 10
         if repo_l and repo_l in name:
@@ -200,8 +202,12 @@ def pick_release_asset(
     return max(usable, key=score)
 
 
+# Release files a mod can be installed from. .7z and .rar are repacked into a .zip on download.
+MOD_FILE_SUFFIXES = (".zip", ".dll", ".7z", ".rar")
+
+
 def _is_mod_file(asset: ReleaseAsset) -> bool:
-    return asset.name.lower().endswith((".zip", ".dll")) and bool(asset.download_url)
+    return asset.name.lower().endswith(MOD_FILE_SUFFIXES) and bool(asset.download_url)
 
 
 def _has_mod_file(release: RemoteRelease) -> bool:
@@ -248,7 +254,7 @@ def github_manual_download_help(
         lines.append("1. Open the mod's GitHub Releases page.")
     lines.extend(
         [
-            f"2. Download {name} (or the matching .zip / .dll).",
+            f"2. Download {name} (or the matching .zip / .dll / .7z / .rar).",
             "3. In this app, click Import Mod DLL/ZIP on the Pack tab",
             "   (or Download Management → Import mod file…) and choose that file.",
         ]
@@ -789,7 +795,7 @@ def _is_client_closed_error(exc: Exception) -> bool:
 def pick_latest_releases(releases: list[RemoteRelease]) -> tuple[RemoteRelease | None, RemoteRelease | None]:
     """From ``releases``, newest first, return the release to install and a newer prerelease.
 
-    Only releases with a .zip or .dll can be installed. The release to install is the newest stable one, or the
+    Only releases with a .zip, .dll, .7z or .rar can be installed. The release to install is the newest stable one, or the
     newest prerelease when there is no stable one. The prerelease is the newest one published after the newest stable
     release, even one without a download, with a higher version than it, or None.
     """

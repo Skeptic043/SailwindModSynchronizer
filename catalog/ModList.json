@@ -952,5 +952,11 @@
     "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
     "name": "Swan",
     "plugin_folders": ["Swan"]
+  },
+  {
+    "guid": "com.couladin.SmartLanterns",
+    "repo": "https://github.com/siskyn/Sailwind_SmartLanterns",
+    "name": "Smart Lanterns",
+    "plugin_folders": ["Smart_Lanterns"]
   }
 ]

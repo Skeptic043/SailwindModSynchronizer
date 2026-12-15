@@ -27,6 +27,7 @@ from sailwind_mod_sync.catalog.github import (
     fetch_readme,
     fetch_release,
     latest_releases,
+    MOD_FILE_SUFFIXES,
     list_releases,
     parse_repo_url,
     release_version,
@@ -66,6 +67,7 @@ from sailwind_mod_sync.game.scan_plugins import (
 from sailwind_mod_sync.game.vr_settings import restore_flat_settings
 from sailwind_mod_sync.http_util import HttpClient, HttpError, ProgressFn
 from sailwind_mod_sync.library.aliases import load_aliases, save_aliases
+from sailwind_mod_sync.library.archives import needs_repack, repack_as_zip
 from sailwind_mod_sync.library.download import ensure_bepinex, ensure_bundled_player_model, ensure_mod_artifact
 from sailwind_mod_sync.library.hashing import dir_size
 from sailwind_mod_sync.library.name_discovery import record_library_plugin_names
@@ -433,13 +435,13 @@ class Manager:
             for asset in release.assets
             if asset.name
             and asset.download_url
-            and asset.name.lower().endswith((".zip", ".dll"))
+            and asset.name.lower().endswith(MOD_FILE_SUFFIXES)
             and "source" not in asset.name.lower()
         ]
         if not assets:
             names = ", ".join(asset.name for asset in release.assets if asset.name) or "none"
             raise FileNotFoundError(
-                f"Release has no zip or dll download (files: {names}). "
+                f"Release has no zip, dll, 7z or rar download (files: {names}). "
                 "This GitHub release only has source code, or no files at all."
             )
         discovered = []
@@ -456,6 +458,8 @@ class Manager:
                     release_url=release.html_url,
                     repo_url=repo,
                 )
+                if needs_repack(dest):
+                    dest = repack_as_zip(dest, dest.with_suffix(".zip"))
                 hints = (ref.repo, asset.name or "")
                 discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints))
         custom = load_custom_catalog(self.paths)
@@ -1341,8 +1345,35 @@ class Manager:
         resolve_unowned_folders: UnownedFolderResolver | None = None,
         resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
     ) -> PinnedMod:
-        self.packs.check_recovery(pack_id)
+        """Import a .dll, .zip, .7z or .rar mod file into the pack."""
         path = Path(path)
+        options = dict(
+            guid=guid, resolve_conflicts=resolve_conflicts, resolve_unowned_folders=resolve_unowned_folders,
+            resolve_ambiguous_plugin=resolve_ambiguous_plugin,
+        )
+        if not needs_repack(path):
+            return self._import_local_file(path, pack_id, progress, **options)
+        # A .7z or .rar becomes a .zip of the same files, which imports like any other zip.
+        self.packs.check_recovery(pack_id)
+        with tempfile.TemporaryDirectory(prefix=".repack-", dir=self.paths.root, ignore_cleanup_errors=True) as temp:
+            if progress:
+                progress(f"Unpacking {path.name}…")
+            zipped = repack_as_zip(path, Path(temp) / f"{path.stem}.zip")
+            return self._import_local_file(zipped, pack_id, progress, source=str(path), **options)
+
+    def _import_local_file(
+        self,
+        path: Path,
+        pack_id: str,
+        progress: ProgressFn | None = None,
+        *,
+        source: str | None = None,
+        guid: str | None = None,
+        resolve_conflicts: ConflictResolver | None = None,
+        resolve_unowned_folders: UnownedFolderResolver | None = None,
+        resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
+    ) -> PinnedMod:
+        self.packs.check_recovery(pack_id)
         if progress:
             progress(f"Reading {path.name}…")
         try:
@@ -1386,7 +1417,7 @@ class Manager:
         # Finish it off to the side, then commit cache and profile together.
         with tempfile.TemporaryDirectory(prefix=".import-", dir=self.paths.root, ignore_cleanup_errors=True) as temp:
             staging_library = LibraryStore(AppPaths(Path(temp)))
-            source = str(path)
+            source = source or str(path)
             if path.suffix.lower() == ".dll":
                 if progress:
                     progress(f"Importing {use_guid} {use_version}…")
@@ -1411,7 +1442,7 @@ class Manager:
                     filename=path.name,
                 )
             else:
-                raise ValueError(f"Unsupported file type: {path.suffix}. Use a .dll or .zip.")
+                raise ValueError(f"Unsupported file type: {path.suffix}. Use a .dll, .zip, .7z or .rar.")
             pinned = PinnedMod(
                 guid=meta.guid,
                 version=meta.version,

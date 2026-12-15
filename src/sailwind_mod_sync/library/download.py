@@ -19,6 +19,7 @@ from sailwind_mod_sync.catalog.thunderstore import download_bepinex_pack, latest
 from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION
 from sailwind_mod_sync.http_util import HttpClient, ProgressFn
 from sailwind_mod_sync.game.plugin_metadata import read_plugin_metadata
+from sailwind_mod_sync.library.archives import needs_repack, repack_as_zip
 from sailwind_mod_sync.library.extract import ExtractError, normalize_plugin_archive
 from sailwind_mod_sync.library.special_mods import (
     COOP_GUID,
@@ -103,6 +104,15 @@ def ensure_mod_artifact(
             repo_url=repo,
         )
         version_raw = release_version_text(release) or remote_version
+        stored_name = asset.name
+        if needs_repack(dest):
+            # The library keeps zips: a .7z or .rar becomes a .zip of the same files.
+            if progress:
+                progress(f"Unpacking {asset.name}…")
+            archive = dest
+            dest = repack_as_zip(archive, archive.with_suffix(".zip"))
+            archive.unlink(missing_ok=True)
+            stored_name = dest.name
         if asset.name.lower().endswith(".dll"):
             return store.ingest_plugin_paths(
                 guid,
@@ -119,7 +129,7 @@ def ensure_mod_artifact(
             version_raw=version_raw,
             repo=repo,
             source_url=asset.download_url,
-            filename=asset.name,
+            filename=stored_name,
             keep_folders=plugin_folders,
         )
     except GitHubDownloadError:
