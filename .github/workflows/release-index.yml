@@ -1,5 +1,9 @@
 name: Update release index
 
+# The index is rebuilt every RELEASE_INDEX_INTERVAL_MINUTES (a repository variable under
+# Settings > Secrets and variables > Actions > Variables), 120 when unset. The schedule only
+# wakes the job every 30 minutes to check, so 30 is the shortest interval. A manual run
+# always rebuilds.
 on:
   schedule:
     - cron: "*/30 * * * *"
@@ -16,18 +20,52 @@ jobs:
   update-index:
     runs-on: ubuntu-latest
     steps:
+      - name: Decide whether the index is due
+        id: due
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          INTERVAL_MINUTES: ${{ vars.RELEASE_INDEX_INTERVAL_MINUTES || '120' }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$INTERVAL_MINUTES" in
+            ''|*[!0-9]*) echo "::warning::RELEASE_INDEX_INTERVAL_MINUTES is not a number; using 120"; INTERVAL_MINUTES=120 ;;
+          esac
+          last=$(gh api "repos/${{ github.repository }}/commits/release-index" --jq .commit.committer.date 2>/dev/null || true)
+          if [ -z "$last" ]; then
+            echo "No release index yet; building it."
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          age=$(( ($(date -u +%s) - $(date -u -d "$last" +%s)) / 60 ))
+          # Scheduled runs start a few minutes late, so allow 15 minutes of slack.
+          if [ "$age" -ge $(( INTERVAL_MINUTES - 15 )) ]; then
+            echo "Index is $age minutes old (interval $INTERVAL_MINUTES); rebuilding."
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Index is $age minutes old (interval $INTERVAL_MINUTES); not due yet."
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out catalog and generator
+        if: steps.due.outputs.due == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.due.outputs.due == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install runtime dependencies
+        if: steps.due.outputs.due == 'true'
         run: python -m pip install --disable-pip-version-check httpx
 
       - name: Load previous release index (if branch exists)
+        if: steps.due.outputs.due == 'true'
         run: |
           mkdir -p /tmp/release-index-prev
           if git ls-remote --exit-code --heads origin release-index >/dev/null 2>&1; then
@@ -36,6 +74,7 @@ jobs:
           fi
 
       - name: Generate release-index.json
+        if: steps.due.outputs.due == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -44,6 +83,7 @@ jobs:
             --output /tmp/release-index-out/release-index.json
 
       - name: Publish to orphan release-index branch
+        if: steps.due.outputs.due == 'true'
         run: |
           cd /tmp/release-index-out
           git init -b release-index
