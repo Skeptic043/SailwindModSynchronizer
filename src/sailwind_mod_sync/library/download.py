@@ -19,7 +19,7 @@ from sailwind_mod_sync.catalog.thunderstore import download_bepinex_pack, latest
 from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION
 from sailwind_mod_sync.http_util import HttpClient, ProgressFn
 from sailwind_mod_sync.game.plugin_metadata import read_plugin_metadata
-from sailwind_mod_sync.library.archives import needs_repack, repack_as_zip
+from sailwind_mod_sync.library.archives import RarToolMissing, needs_repack, repack_as_zip
 from sailwind_mod_sync.library.extract import ExtractError, normalize_plugin_archive
 from sailwind_mod_sync.library.special_mods import (
     COOP_GUID,
@@ -132,7 +132,9 @@ def ensure_mod_artifact(
             filename=stored_name,
             keep_folders=plugin_folders,
         )
-    except GitHubDownloadError:
+    except (GitHubDownloadError, RarToolMissing):
+        # A missing bsdtar isn't a download problem: downloading the file by hand wouldn't help.
+        dest.unlink(missing_ok=True)
         raise
     except (zipfile.BadZipFile, ExtractError, OSError) as exc:
         dest.unlink(missing_ok=True)
