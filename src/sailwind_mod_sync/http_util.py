@@ -95,6 +95,22 @@ class HttpClient:
             return None, new_etag, False
         return response.json(), new_etag, False
 
+    def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
+        started = time.perf_counter()
+        log.info("HTTP POST %s", url)
+        response = self._client.post(url, json=payload, headers=self._headers(url, extra_headers))
+        elapsed = time.perf_counter() - started
+        self._raise_for_status(response, url)
+        log.info("HTTP %s %s (%.1fs)", response.status_code, url, elapsed)
+        if not response.content:
+            return None
+        return response.json()
+
     def download(self, url: str, dest: Path, progress: ProgressFn | None = None) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         started = time.perf_counter()

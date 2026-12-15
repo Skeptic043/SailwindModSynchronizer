@@ -4,6 +4,9 @@ import base64
 import json
 import logging
 import re
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -21,6 +24,13 @@ from sailwind_mod_sync.paths import AppPaths
 log = logging.getLogger(__name__)
 
 GITHUB_DOWNLOAD_HELP_TITLE = "Could not download from GitHub"
+GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
+DEFAULT_GRAPHQL_BATCH_SIZE = 20
+DEFAULT_GRAPHQL_MAX_WORKERS = 4
+GRAPHQL_RELEASES_PAGE_SIZE = 5
+GRAPHQL_FOLLOWUP_PAGE_SIZE = 20
+GRAPHQL_ASSETS_PAGE_SIZE = 8
+GRAPHQL_MAX_PAGES = 5
 _GITHUB_DOWNLOAD_PATH = re.compile(
     r"^(https://github\.com/[^/]+/[^/]+)/releases/download/([^/]+)/",
     re.I,
@@ -402,6 +412,378 @@ def latest_releases(
         raise ValueError(f"Unsupported repo: {repo_url}")
     items = _published_newest_first(_github_release_list(http, ref, paths))
     return pick_latest_releases([_parse_github_payload(item) for item in items])
+
+
+def batch_latest_releases(
+    http: HttpClient,
+    repo_urls: Iterable[str],
+    paths: AppPaths | None = None,
+    progress: ProgressFn | None = None,
+    *,
+    batch_size: int = DEFAULT_GRAPHQL_BATCH_SIZE,
+    max_workers: int = DEFAULT_GRAPHQL_MAX_WORKERS,
+    fallback: Callable[..., tuple[RemoteRelease | None, RemoteRelease | None]] | None = None,
+    raise_on_401: bool | None = None,
+) -> dict[str, tuple[RemoteRelease | None, RemoteRelease | None]]:
+    """Fetch latest installable and prerelease versions for ``repo_urls`` once per unique repository.
+
+    GitHub repositories use batched GraphQL queries when an API token is configured, with per-repository REST
+    fallback on failed or incomplete GraphQL responses. GitLab repositories and unauthenticated GitHub checks
+    use ``fallback`` (defaulting to ``latest_releases``).
+
+    Returns a mapping from lowercase canonical repository URL to ``(stable_or_only, newer_prerelease)``.
+    """
+    single_fetch = fallback or latest_releases
+    fail_on_401 = bool(http.token) if raise_on_401 is None else raise_on_401
+    github_repos: list[tuple[str, str, RepoRef]] = []
+    other_repos: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw_url in repo_urls:
+        try:
+            canonical = canonicalize_repo_url(raw_url)
+            ref = parse_repo_url(canonical)
+        except ValueError:
+            continue
+        key = canonical.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if ref.is_github:
+            github_repos.append((key, canonical, ref))
+        else:
+            other_repos.append((key, canonical))
+
+    results: dict[str, tuple[RemoteRelease | None, RemoteRelease | None]] = {}
+    fallback_repos: list[tuple[str, str]] = []
+    rate_limited = False
+
+    if github_repos and http.token:
+        size = max(1, int(batch_size))
+        total = len(github_repos)
+        chunks = [github_repos[start : start + size] for start in range(0, total, size)]
+        workers = max(1, min(int(max_workers), len(chunks)))
+        if workers == 1:
+            done = 0
+            for chunk in chunks:
+                if progress:
+                    progress(f"Checking GitHub repositories ({min(done + len(chunk), total)}/{total})…")
+                chunk_results, chunk_fallback, chunk_rate_limited, closed = _graphql_release_batch(http, chunk)
+                results.update(chunk_results)
+                fallback_repos.extend(chunk_fallback)
+                done += len(chunk)
+                if closed:
+                    return results
+                if chunk_rate_limited:
+                    rate_limited = True
+                    break
+        else:
+            stop = threading.Event()
+            done = 0
+            if progress:
+                progress(f"Checking GitHub repositories (0/{total})…")
+            auth_error: HttpError | None = None
+            closed = False
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="sms-gql") as pool:
+                future_to_chunk = {
+                    pool.submit(_graphql_release_batch, http, chunk, stop): chunk
+                    for chunk in chunks
+                }
+                for future in as_completed(future_to_chunk):
+                    chunk = future_to_chunk[future]
+                    try:
+                        chunk_results, chunk_fallback, chunk_rate_limited, chunk_closed = future.result()
+                    except HttpError as exc:
+                        if exc.status_code == 401:
+                            stop.set()
+                            if auth_error is None:
+                                auth_error = exc
+                            continue
+                        fallback_repos.extend((key, canonical) for key, canonical, _ in chunk)
+                        continue
+                    except Exception:
+                        fallback_repos.extend((key, canonical) for key, canonical, _ in chunk)
+                        continue
+                    results.update(chunk_results)
+                    fallback_repos.extend(chunk_fallback)
+                    done += len(chunk)
+                    if chunk_closed:
+                        stop.set()
+                        closed = True
+                    elif chunk_rate_limited:
+                        stop.set()
+                        rate_limited = True
+                    elif progress:
+                        progress(f"Checking GitHub repositories ({min(done, total)}/{total})…")
+            if auth_error is not None:
+                raise auth_error
+            if closed:
+                return results
+    else:
+        fallback_repos.extend((key, canonical) for key, canonical, _ in github_repos)
+
+    if not rate_limited:
+        for key, canonical in fallback_repos + other_repos:
+            try:
+                results[key] = single_fetch(http, canonical, paths=paths, progress=progress)
+            except HttpError as exc:
+                if exc.status_code == 401 and fail_on_401:
+                    raise
+                if _is_rate_limit_error(exc):
+                    log.warning("Stopping update scan after rate limit on %s: %s", canonical, exc)
+                    break
+                log.warning("Live update check failed for %s: %s", canonical, exc)
+            except Exception as exc:
+                log.warning("Live update check failed for %s: %s", canonical, exc)
+    else:
+        for key, canonical in other_repos:
+            try:
+                results[key] = single_fetch(http, canonical, paths=paths, progress=progress)
+            except HttpError as exc:
+                if exc.status_code == 401 and fail_on_401:
+                    raise
+                log.warning("Live update check failed for %s: %s", canonical, exc)
+            except Exception as exc:
+                log.warning("Live update check failed for %s: %s", canonical, exc)
+    return results
+
+
+_GRAPHQL_RELEASE_FIELDS = (
+    "tagName name isDraft isPrerelease publishedAt createdAt url "
+    f"releaseAssets(first: {GRAPHQL_ASSETS_PAGE_SIZE}) {{ "
+    "nodes { name downloadUrl size } pageInfo { hasNextPage } }"
+)
+
+
+def _build_graphql_batch_query(chunk: list[tuple[str, str, RepoRef]]) -> str:
+    parts = [
+        f"r{index}: repository(owner: {json.dumps(ref.owner)}, name: {json.dumps(ref.repo)}) {{ "
+        f"latestRelease {{ {_GRAPHQL_RELEASE_FIELDS} }} "
+        f"releases(first: {GRAPHQL_RELEASES_PAGE_SIZE}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ "
+        f"nodes {{ {_GRAPHQL_RELEASE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}"
+        for index, (_, _, ref) in enumerate(chunk)
+    ]
+    return "query { " + " ".join(parts) + " }"
+
+
+def _graphql_release_batch(
+    http: HttpClient,
+    chunk: list[tuple[str, str, RepoRef]],
+    stop: threading.Event | None = None,
+) -> tuple[dict[str, tuple[RemoteRelease | None, RemoteRelease | None]], list[tuple[str, str]], bool, bool]:
+    if stop is not None and stop.is_set():
+        return {}, [], False, False
+    query = _build_graphql_batch_query(chunk)
+    try:
+        payload = http.post_json(GITHUB_GRAPHQL_URL, {"query": query})
+    except HttpError as exc:
+        if exc.status_code == 401:
+            raise
+        if _is_rate_limit_error(exc):
+            log.warning("GitHub GraphQL rate limit hit: %s", exc)
+            return {}, [], True, False
+        log.warning("GitHub GraphQL batch failed (%s); falling back to REST for %s repos", exc, len(chunk))
+        return {}, [(key, canonical) for key, canonical, _ in chunk], False, False
+    except Exception as exc:
+        if _is_client_closed_error(exc):
+            return {}, [], False, True
+        log.warning("GitHub GraphQL batch failed (%s); falling back to REST for %s repos", exc, len(chunk))
+        return {}, [(key, canonical) for key, canonical, _ in chunk], False, False
+
+    if not isinstance(payload, dict):
+        log.warning("Unexpected GitHub GraphQL response; falling back to REST for %s repos", len(chunk))
+        return {}, [(key, canonical) for key, canonical, _ in chunk], False, False
+
+    errors = payload.get("errors")
+    alias_errors: dict[str, list[dict]] = {}
+    if isinstance(errors, list):
+        for err in errors:
+            if not isinstance(err, dict):
+                continue
+            err_type = str(err.get("type") or "").upper()
+            err_msg = str(err.get("message") or "")
+            if err_type == "RATE_LIMITED" or "rate limit" in err_msg.lower():
+                log.warning("GitHub GraphQL rate limit error: %s", err_msg)
+                return {}, [], True, False
+            path = err.get("path")
+            if isinstance(path, list) and path and isinstance(path[0], str):
+                alias_errors.setdefault(path[0], []).append(err)
+
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        log.warning("GitHub GraphQL response missing data; falling back to REST for %s repos", len(chunk))
+        return {}, [(key, canonical) for key, canonical, _ in chunk], False, False
+
+    results: dict[str, tuple[RemoteRelease | None, RemoteRelease | None]] = {}
+    fallback_repos: list[tuple[str, str]] = []
+    rate_limited = False
+
+    for index, (key, canonical, ref) in enumerate(chunk):
+        if stop is not None and stop.is_set():
+            break
+        alias = f"r{index}"
+        repo_errors = alias_errors.get(alias, [])
+        repo_data = data.get(alias)
+        if repo_data is None:
+            if any(str(err.get("type") or "").upper() == "NOT_FOUND" for err in repo_errors):
+                log.warning("GitHub repository not found via GraphQL: %s", ref.full_path)
+                continue
+            fallback_repos.append((key, canonical))
+            continue
+        if repo_errors or not isinstance(repo_data, dict):
+            fallback_repos.append((key, canonical))
+            continue
+        releases_conn = repo_data.get("releases")
+        if not isinstance(releases_conn, dict) or not isinstance(releases_conn.get("nodes"), list):
+            fallback_repos.append((key, canonical))
+            continue
+        nodes = [node for node in releases_conn["nodes"] if isinstance(node, dict)]
+        page_info = releases_conn.get("pageInfo") if isinstance(releases_conn.get("pageInfo"), dict) else {}
+        latest_node = repo_data.get("latestRelease")
+        if isinstance(latest_node, dict) and not latest_node.get("isDraft"):
+            latest_key = _graphql_node_key(latest_node)
+            in_first_page = any(_graphql_node_key(node) == latest_key for node in nodes)
+            if not in_first_page:
+                latest_release, latest_incomplete = _parse_graphql_release_node(latest_node)
+                if latest_incomplete or not _has_mod_file(latest_release):
+                    # CREATED_AT order diverged from publication order and latestRelease cannot be installed directly.
+                    fallback_repos.append((key, canonical))
+                    continue
+                nodes.append(latest_node)
+
+        if _needs_more_graphql_pages(nodes, page_info):
+            extra_nodes, ok, page_rate_limited = _graphql_fetch_remaining_pages(http, ref, page_info, stop)
+            if page_rate_limited:
+                rate_limited = True
+                break
+            if not ok:
+                fallback_repos.append((key, canonical))
+                continue
+            nodes.extend(extra_nodes)
+
+        parsed, incomplete = _parse_graphql_releases(nodes)
+        if incomplete:
+            log.info("GraphQL release assets truncated for %s; falling back to REST", ref.full_path)
+            fallback_repos.append((key, canonical))
+            continue
+        results[key] = pick_latest_releases(parsed)
+
+    return results, fallback_repos, rate_limited, False
+
+
+def _graphql_node_key(node: dict) -> tuple[str, str]:
+    return (str(node.get("tagName") or ""), str(node.get("url") or ""))
+
+
+def _needs_more_graphql_pages(nodes: list[dict], page_info: dict) -> bool:
+    if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
+        return False
+    for node in nodes:
+        if node.get("isDraft") or node.get("isPrerelease"):
+            continue
+        release, _ = _parse_graphql_release_node(node)
+        if _has_mod_file(release):
+            return False
+    return True
+
+
+def _graphql_fetch_remaining_pages(
+    http: HttpClient,
+    ref: RepoRef,
+    page_info: dict,
+    stop: threading.Event | None = None,
+) -> tuple[list[dict], bool, bool]:
+    collected: list[dict] = []
+    cursor = page_info.get("endCursor")
+    satisfied = False
+    for _ in range(GRAPHQL_MAX_PAGES - 1):
+        if not cursor or (stop is not None and stop.is_set()):
+            return collected, False, False
+        query = (
+            f"query {{ repository(owner: {json.dumps(ref.owner)}, name: {json.dumps(ref.repo)}) {{ "
+            f"releases(first: {GRAPHQL_FOLLOWUP_PAGE_SIZE}, after: {json.dumps(str(cursor))}, "
+            f"orderBy: {{field: CREATED_AT, direction: DESC}}) {{ "
+            f"nodes {{ {_GRAPHQL_RELEASE_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }} }}"
+        )
+        try:
+            payload = http.post_json(GITHUB_GRAPHQL_URL, {"query": query})
+        except HttpError as exc:
+            if exc.status_code == 401:
+                raise
+            if _is_rate_limit_error(exc):
+                return collected, False, True
+            return collected, False, False
+        except Exception:
+            return collected, False, False
+        if not isinstance(payload, dict):
+            return collected, False, False
+        errors = payload.get("errors")
+        if isinstance(errors, list) and errors:
+            if any(
+                str(err.get("type") or "").upper() == "RATE_LIMITED"
+                or "rate limit" in str(err.get("message") or "").lower()
+                for err in errors
+                if isinstance(err, dict)
+            ):
+                return collected, False, True
+            return collected, False, False
+        releases_conn = ((payload.get("data") or {}).get("repository") or {}).get("releases")
+        if not isinstance(releases_conn, dict) or not isinstance(releases_conn.get("nodes"), list):
+            return collected, False, False
+        page_nodes = [node for node in releases_conn["nodes"] if isinstance(node, dict)]
+        collected.extend(page_nodes)
+        next_info = releases_conn.get("pageInfo") if isinstance(releases_conn.get("pageInfo"), dict) else {}
+        if not _needs_more_graphql_pages(page_nodes, next_info):
+            satisfied = True
+            break
+        cursor = next_info.get("endCursor")
+    return collected, satisfied, False
+
+
+def _parse_graphql_release_node(node: dict) -> tuple[RemoteRelease, bool]:
+    assets_conn = node.get("releaseAssets") if isinstance(node.get("releaseAssets"), dict) else {}
+    raw_assets = assets_conn.get("nodes") if isinstance(assets_conn.get("nodes"), list) else []
+    assets = [
+        ReleaseAsset(
+            name=str(item.get("name") or ""),
+            download_url=str(item.get("downloadUrl") or ""),
+            size=int(item.get("size") or 0),
+        )
+        for item in raw_assets
+        if isinstance(item, dict) and item.get("downloadUrl")
+    ]
+    release = RemoteRelease(
+        tag=str(node.get("tagName") or ""),
+        name=str(node.get("name") or node.get("tagName") or ""),
+        assets=assets,
+        html_url=str(node.get("url") or ""),
+        prerelease=bool(node.get("isPrerelease")),
+    )
+    assets_page_info = assets_conn.get("pageInfo") if isinstance(assets_conn.get("pageInfo"), dict) else {}
+    assets_incomplete = bool(assets_page_info.get("hasNextPage")) and not _has_mod_file(release)
+    return release, assets_incomplete
+
+
+def _parse_graphql_releases(nodes: list[dict]) -> tuple[list[RemoteRelease], bool]:
+    usable = [node for node in nodes if isinstance(node, dict) and not node.get("isDraft")]
+    usable.sort(key=lambda item: str(item.get("publishedAt") or item.get("createdAt") or ""), reverse=True)
+    releases: list[RemoteRelease] = []
+    for node in usable:
+        release, assets_incomplete = _parse_graphql_release_node(node)
+        if assets_incomplete:
+            return [], True
+        releases.append(release)
+    return releases, False
+
+
+def _is_rate_limit_error(exc: HttpError) -> bool:
+    if exc.status_code == 429:
+        return True
+    return exc.status_code == 403 and "rate limit" in str(exc).lower()
+
+
+def _is_client_closed_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "client has been closed" in text or "winerror 10038" in text
 
 
 def pick_latest_releases(releases: list[RemoteRelease]) -> tuple[RemoteRelease | None, RemoteRelease | None]:
