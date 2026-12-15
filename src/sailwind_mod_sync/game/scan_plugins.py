@@ -78,6 +78,11 @@ class PluginScanResult:
     skipped_errors: tuple[AmbiguousPluginError, ...] = ()
 
 
+def _dll_files(folder: Path) -> list[Path]:
+    """The DLLs under ``folder`` in name order, so every platform sees them in the same order."""
+    return sorted(folder.rglob("*.dll"), key=lambda path: str(path).lower())
+
+
 def scan_plugins_dir(
     plugins_dir: Path,
     catalog: list[CatalogEntry] | None = None,
@@ -96,7 +101,7 @@ def scan_plugins_dir(
         if child.name.startswith("."):
             continue
         if child.is_dir():
-            dlls = list(child.rglob("*.dll"))
+            dlls = _dll_files(child)
             if not dlls:
                 continue
             name = child.name
@@ -397,7 +402,7 @@ def declares_guid(folder: Path, guid: str) -> bool:
 
     Without DLLs to read, a GUID counts as declared unless discovery guessed it.
     """
-    dlls = list(folder.rglob("*.dll")) if folder.is_dir() else []
+    dlls = _dll_files(folder) if folder.is_dir() else []
     if not dlls:
         return not is_guessed_guid(guid)
     return any(plugin.guid == guid for dll in dlls for plugin in read_plugin_metadata(dll).plugins)
@@ -574,7 +579,7 @@ def _discover_zip(
                 if item.is_file() and item.suffix.lower() == ".dll":
                     dlls.append(item)
                 elif item.is_dir():
-                    dlls.extend(item.rglob("*.dll"))
+                    dlls.extend(_dll_files(item))
             if dlls:
                 extra = _from_unit(unit.name, unit.plugin_paths, dlls, catalog, {}, {},
                                    loose_guid=True, hints=archive_hints)
@@ -595,7 +600,7 @@ def _refine_local_identity(unit: DiscoveredPlugin, path: Path) -> None:
             if item.is_file() and item.suffix.lower() == ".dll":
                 dlls.append(item)
             elif item.is_dir():
-                dlls.extend(item.rglob("*.dll"))
+                dlls.extend(_dll_files(item))
         dll_version = None
         for dll in dlls:
             dll_version = _version_from_dll(dll, unit.guid)
