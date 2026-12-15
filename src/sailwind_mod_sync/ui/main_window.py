@@ -231,6 +231,11 @@ class MainWindow(QMainWindow):
         self._mod_scan_bridge: TaskBridge | None = None
         self._catalog_bridge: TaskBridge | None = None
         self._pending_catalog: list | None = None
+        self._library_view_dirty = True
+        self._pending_prefetch_pack_id: str | None = None
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.timeout.connect(self._run_pending_plugin_prefetch)
         self._gui_call = GuiCall(self)
 
         self._updates_hint = QLabel(self.statusBar())
@@ -466,7 +471,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
         self._reload_packs()
-        self._reload_views()
+        if not self.pack_list.count():
+            self._reload_views()
         restore_window_state(self, self.splitter, paths=self.manager.paths)
         self._columns = {"pack": self.pack_view.columns, "catalog": self.catalog_view.columns}
         restore_table_columns(self._columns, paths=self.manager.paths)
@@ -649,8 +655,11 @@ class MainWindow(QMainWindow):
         self.pack_view.set_other_pack_updates(
             sum(len(guids) for guids in self._other_pack_updates(pack_id).values())
         )
-        pinned_keys = {pinned.guid: self.manager.library.pinned_key(pinned) for pinned in (pack.mods if pack else [])}
-        self.library_view.set_entries(library, pack, display_names, pinned_keys)
+        self._library_view_dirty = True
+        if self._downloads.isVisible():
+            pinned_keys = {pinned.guid: self.manager.library.pinned_key(pinned) for pinned in (pack.mods if pack else [])}
+            self.library_view.set_entries(library, pack, display_names, pinned_keys)
+            self._library_view_dirty = False
         game = self.manager.game_dir()
         if game:
             installed = self._installed_pack_name()
@@ -701,11 +710,22 @@ class MainWindow(QMainWindow):
         if pack_id:
             self.manager.config.last_pack_id = pack_id
             self.manager.save_config()
-            # Reading every mod's DLLs takes seconds in a large pack; do it now so removing or disabling doesn't wait.
-            threading.Thread(
-                target=self.manager.read_pack_plugins, args=(pack_id,), name="sailwind-mod-sync-plugins", daemon=True,
-            ).start()
+            self._schedule_pack_plugin_prefetch(pack_id)
         self._reload_views()
+
+    def _schedule_pack_plugin_prefetch(self, pack_id: str) -> None:
+        self._pending_prefetch_pack_id = pack_id
+        self._prefetch_timer.start(250)
+
+    def _run_pending_plugin_prefetch(self) -> None:
+        pack_id = self._pending_prefetch_pack_id
+        self._pending_prefetch_pack_id = None
+        if self._quitting or not pack_id:
+            return
+        # Reading every mod's DLLs takes seconds in a large pack; do it after the UI paints so removing/disabling doesn't wait.
+        threading.Thread(
+            target=self.manager.read_pack_plugins, args=(pack_id,), name="sailwind-mod-sync-plugins", daemon=True,
+        ).start()
 
     @_unless_bulk_running
     def _open_settings(self) -> None:
@@ -947,7 +967,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Could not rename ModPack", str(exc))
             return
         self._reload_packs()
-        self._reload_views()
+        if not self.pack_list.count():
+            self._reload_views()
         self.statusBar().showMessage(f"Renamed to {new_name}")
 
     @_unless_bulk_running
@@ -969,7 +990,8 @@ class MainWindow(QMainWindow):
             self.manager.config.last_pack_id = created.id
         self.manager.save_config()
         self._reload_packs()
-        self._reload_views()
+        if not self.pack_list.count():
+            self._reload_views()
 
     @_unless_bulk_running
     def _pack_context_menu(self, pos) -> None:
@@ -2677,9 +2699,30 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message)
 
     def _open_downloads(self) -> None:
+        if self._library_view_dirty:
+            self._reload_library_view()
         self._downloads.show()
         self._downloads.raise_()
         self._downloads.activateWindow()
+
+    def _reload_library_view(self) -> None:
+        pack_id = self.current_pack_id()
+        pack = self.manager.packs.get(pack_id) if pack_id else None
+        library = self.manager.library.list_mods()
+        all_packs = self.manager.packs.list_packs()
+        display_names = {
+            item.guid: self.manager.mod_display_name(
+                item.guid,
+                plugin_folders=list(item.meta.plugin_folders),
+                repo=item.meta.repo,
+                library_entries=library,
+                packs=all_packs,
+            )
+            for item in library
+        }
+        pinned_keys = {pinned.guid: self.manager.library.pinned_key(pinned) for pinned in (pack.mods if pack else [])}
+        self.library_view.set_entries(library, pack, display_names, pinned_keys)
+        self._library_view_dirty = False
 
     def _open_profile_plugins(self) -> None:
         self._open_profile_path("plugins", "Open Plugins Folder", "plugin folder")
