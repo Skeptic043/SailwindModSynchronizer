@@ -52,11 +52,11 @@ jobs:
 
       - name: Check out catalog and generator
         if: steps.due.outputs.due == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         if: steps.due.outputs.due == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
