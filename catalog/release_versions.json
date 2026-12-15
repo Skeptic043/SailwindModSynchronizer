@@ -2,7 +2,7 @@
   {
     "guid": "com.winter.betterports",
     "repo": "https://github.com/winterspices/BetterPorts",
-    "version": "v1.1.1"
+    "version": "v1.1.2"
   },
   {
     "guid": "com.nandbrew.bettertables",
@@ -12,7 +12,7 @@
   {
     "guid": "com.winter.customislandapi",
     "repo": "https://github.com/winterspices/CustomIslandAPI",
-    "version": "v1.0.2"
+    "version": "v1.1.0"
   },
   {
     "guid": "com.Exocet.customitemspawner",
@@ -22,7 +22,7 @@
   {
     "guid": "com.dizzy.sailwind.nudge",
     "repo": "https://github.com/foxyv/HammerNudge",
-    "version": "v0.1.7"
+    "version": "v0.1.8"
   },
   {
     "guid": "Dizzy.WinchChooser",
@@ -52,7 +52,7 @@
   {
     "guid": "com.sailwindcoop.mod",
     "repo": "https://github.com/DiamondMiner99/sailwind-coop",
-    "version": "v0.4.0"
+    "version": "v0.7.2"
   },
   {
     "guid": "com.app24.sailwindconsole",
@@ -67,12 +67,12 @@
   {
     "guid": "com.sailwindrigbalance.mod",
     "repo": "https://github.com/DiamondMiner99/sailwind-rigbalance",
-    "version": "v0.16.1"
+    "version": "v0.19.1"
   },
   {
     "guid": "DogEggz.SettingMenuFix",
     "repo": "https://github.com/DogEggz01/SettingMenuFix",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   {
     "guid": "com.TheOriginOfAllEvil.riverSloop",
@@ -82,7 +82,7 @@
   {
     "guid": "com.TheOriginOfAllEvil.ShatteredSeas",
     "repo": "https://github.com/TheOriginOfAllEvil/Shattered-Seas-Expansion",
-    "version": "b1.2.8"
+    "version": "1.3.1"
   },
   {
     "guid": "com.AugSphere.BetterDrag",
@@ -97,22 +97,22 @@
   {
     "guid": "com.nandbrew.borderexpander",
     "repo": "https://github.com/NANDbrew/BorderExpander",
-    "version": "v0.5.0"
+    "version": "v0.6.3"
   },
   {
     "guid": "com.keevi.defthands",
     "repo": "https://github.com/KeeviDev/SailwindDeftHands",
-    "version": "v1.2.1"
+    "version": "v2.0.0"
   },
   {
     "guid": "com.dizzy.sailwind.firewoodbundle",
     "repo": "https://github.com/foxyv/DizzyFirewoodBundle",
-    "version": "v0.12.0"
+    "version": "v0.15.9"
   },
   {
     "guid": "com.skeptic043.sailwind.dropsafety",
     "repo": "https://github.com/Skeptic043/Sailwind-Drop-Safety",
-    "version": "v1.1.0"
+    "version": "v1.1.1"
   },
   {
     "guid": "pr0skynesis.paraw",
@@ -132,67 +132,67 @@
   {
     "guid": "com.august.moresailwindsails",
     "repo": "https://github.com/sum-rock/MoreSailwindSails",
-    "version": "v0.3.0"
+    "version": "v0.4.3"
   },
   {
     "guid": "com.skeptic043.sailwind.newbeginnings",
     "repo": "https://github.com/Skeptic043/sailwind-new-beginnings",
-    "version": "v1.5.1"
+    "version": "v1.10.0"
   },
   {
     "guid": "DogEggz.JetPump",
     "repo": "https://github.com/DogEggz01/Propeller",
-    "version": "1.2.1"
+    "version": "1.2.4"
   },
   {
     "guid": "local.sailwind.fastforward",
     "repo": "https://github.com/Skeptic043/Sailwind-Fast-Forward",
-    "version": "v1.2.1"
+    "version": "v1.3.1"
   },
   {
     "guid": "com.diamondminer99.playermodel",
     "repo": "https://github.com/DiamondMiner99/sailwind-playermodel",
-    "version": "v0.1.5"
+    "version": "v0.2.5"
   },
   {
     "guid": "local.sailwind.radio",
     "repo": "https://github.com/Skeptic043/Sailwind-Radio",
-    "version": "v1.2.2"
+    "version": "v1.7.3"
   },
   {
     "guid": "skeptic043.sailwind.receiptalert",
     "repo": "https://github.com/Skeptic043/SailwindReceiptAlert",
-    "version": "v1.1.0"
+    "version": "v1.1.1"
   },
   {
     "guid": "com.nandbrew.scrambledseas",
     "repo": "https://github.com/NANDbrew/scrambled-seas",
-    "version": "v7.1.9"
+    "version": "v7.3.2"
   },
   {
     "guid": "com.nandbrew.shipshape",
     "repo": "https://github.com/NANDbrew/ShipShape",
-    "version": "v1.4.0"
+    "version": "v1.5.0"
   },
   {
     "guid": "com.diamondminer99.threesheets",
     "repo": "https://github.com/DiamondMiner99/sailwind-threesheets",
-    "version": "v0.2.1"
+    "version": "v0.2.2"
   },
   {
     "guid": "DogEggz.Cigar",
     "repo": "https://github.com/DogEggz01/TobaccoPotAndCigar",
-    "version": "1.2.3"
+    "version": "1.2.8"
   },
   {
     "guid": "com.zorkinian.virtualcrew",
     "repo": "https://github.com/JohnGilb/SailwindVirtualCrew",
-    "version": "0.2.2"
+    "version": "0.3.2"
   },
   {
     "guid": "DogEggz.EconomyOverhaul",
     "repo": "https://github.com/DogEggz01/EconomyOverhaul",
-    "version": "0.10.1"
+    "version": "1.2.4"
   },
   {
     "guid": "com.nandbrew.headbonker",
@@ -227,17 +227,17 @@
   {
     "guid": "com.skeptic043.sailwind.shipshuffle",
     "repo": "https://github.com/Skeptic043/ship-shuffle",
-    "version": "v1.0.0"
+    "version": "v1.0.4"
   },
   {
     "guid": "com.winter.ageofexploration",
     "repo": "https://github.com/winterspices/AgeOfExploration",
-    "version": "v0.2.3"
+    "version": "v0.3.1"
   },
   {
     "guid": "com.keevi.fixes",
     "repo": "https://github.com/KeeviDev/SailwindKeeviFixes",
-    "version": "v1.0.2"
+    "version": "v1.2.0"
   },
   {
     "guid": "com.TheOriginOfAllEvil.S_Topsail1",
@@ -257,12 +257,12 @@
   {
     "guid": "DogEggz.PlayerHeightandWeight",
     "repo": "https://github.com/DogEggz01/PlayerheightandWeight",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   {
     "guid": "com.yourname.sailwind.sealifeplugin",
     "repo": "https://github.com/BryanP-JP19/SailwindSeaLifeMod",
-    "version": "0.0.1"
+    "version": "0.1.20"
   },
   {
     "guid": "com.sailwind.movementwinchtoggles",
@@ -287,12 +287,12 @@
   {
     "guid": "com.dizzy.sailwind.clothesline",
     "repo": "https://github.com/foxyv/DizzyClothesline",
-    "version": "v0.2.0"
+    "version": "v0.3.22"
   },
   {
     "guid": "fluffyjesus.sailwind.hanginghammock",
     "repo": "https://github.com/FluffyJesus/Hanging-Hammocks",
-    "version": "1.1"
+    "version": "1.2.1"
   },
   {
     "guid": "oldchroniandinghy",
@@ -312,7 +312,7 @@
   {
     "guid": "DogEggz.BetterTradeBook",
     "repo": "https://github.com/DogEggz01/BetterTradeBook",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   {
     "guid": "NatoriusG.AllSailsAllShipyards",
@@ -322,27 +322,27 @@
   {
     "guid": "DogEggz.AlternativeEmeraldSea",
     "repo": "https://github.com/DogEggz01/AlternativeOceanColor",
-    "version": "1.2.1"
+    "version": "1.2.2"
   },
   {
     "guid": "com.nandbrew.anchorimprovements",
     "repo": "https://github.com/NANDbrew/AnchorImprovements",
-    "version": "v2.0.0"
+    "version": "v2.0.1"
   },
   {
     "guid": "com.raddude.betterlanternsandlights",
     "repo": "https://github.com/bryon82/SailwindBetterLanternsAndLights",
-    "version": "v1.1.3"
+    "version": "v1.2.0"
   },
   {
     "guid": "DogEggz.BetterStorm",
     "repo": "https://github.com/DogEggz01/BetterStorm",
-    "version": "1.1.6"
+    "version": "1.2.5"
   },
   {
     "guid": "com.raddude.betterfishing",
     "repo": "https://github.com/bryon82/SailwindBetterFishing",
-    "version": "v1.7.0"
+    "version": "v1.7.2"
   },
   {
     "guid": "com.raddude.bitsandbobsradredux",
@@ -367,7 +367,7 @@
   {
     "guid": "com.pete.sailwind.windconfigurator",
     "repo": "https://github.com/DogEggz01/ChaoticWind",
-    "version": "1.4.3"
+    "version": "1.4.4"
   },
   {
     "guid": "com.raddude.climate",
@@ -377,7 +377,7 @@
   {
     "guid": "com.bepis.bepinex.configurationmanager",
     "repo": "https://github.com/BepInEx/BepInEx.ConfigurationManager",
-    "version": "v19.0"
+    "version": "v19.1"
   },
   {
     "guid": "pr0skynesis.cookedinfo",
@@ -397,7 +397,7 @@
   {
     "guid": "com.dizzy.sailwind.fixes",
     "repo": "https://github.com/foxyv/dizzy_sailwind_fixes",
-    "version": "v0.3.6"
+    "version": "v0.3.11"
   },
   {
     "guid": "com.nandbrew.dynamiclights",
@@ -412,7 +412,7 @@
   {
     "guid": "com.DogEggz.sailwind.freecameraandcollision",
     "repo": "https://github.com/DogEggz01/FreeCameraAndWaterCollision",
-    "version": "1.3.3"
+    "version": "1.4.3"
   },
   {
     "guid": "com.nandbrew.furniturefix",
@@ -422,12 +422,12 @@
   {
     "guid": "com.raddude.hookshangmore",
     "repo": "https://github.com/bryon82/SailwindHooksHangMore",
-    "version": "v2.2.3"
+    "version": "v2.3.1"
   },
   {
     "guid": "com.kemy.kemyfurniture",
     "repo": "https://github.com/Kemylar/KemyFurnitureMod",
-    "version": "v1.5.1"
+    "version": "v1.7.2"
   },
   {
     "guid": "com.nandbrew.missionrework",
@@ -447,7 +447,7 @@
   {
     "guid": "com.nandbrew.nandfixes",
     "repo": "https://github.com/NANDbrew/NANDFixes",
-    "version": "v1.4.4"
+    "version": "v1.5.0"
   },
   {
     "guid": "com.nandbrew.nandcommand",
@@ -457,7 +457,7 @@
   {
     "guid": "com.nandbrew.nandtweaks",
     "repo": "https://github.com/NANDbrew/NANDTweaks",
-    "version": "v1.7.5"
+    "version": "v1.7.6"
   },
   {
     "guid": "pr0skynesis.passagedude",
@@ -472,12 +472,12 @@
   {
     "guid": "com.DogEggz.postalexpansion",
     "repo": "https://github.com/DogEggz01/PostalExpansion",
-    "version": "1.1.3"
+    "version": "1.1.6"
   },
   {
     "guid": "DogEggz.PowerfulOar",
     "repo": "https://github.com/DogEggz01/PowerfulOar",
-    "version": "1.1.1"
+    "version": "1.1.5"
   },
   {
     "guid": "pr0skynesis.profitpercent",
@@ -487,12 +487,12 @@
   {
     "guid": "com.raddude.radfixes",
     "repo": "https://github.com/bryon82/SailwindRadFixes",
-    "version": "v1.3.4"
+    "version": "v1.3.5"
   },
   {
     "guid": "com.raddude.radrefinements",
     "repo": "https://github.com/bryon82/SailwindRadRefinements",
-    "version": "v1.10.0"
+    "version": "v1.11.0"
   },
   {
     "guid": "com.raddude.randomencounters",
@@ -507,7 +507,7 @@
   {
     "guid": "com.pro1p.sailwind.junkandgaffadjustment",
     "repo": "https://github.com/DogEggz01/Sail-Rebalance",
-    "version": "1.2.0"
+    "version": "1.2.1"
   },
   {
     "guid": "com.raddude.sailadex",
@@ -532,7 +532,7 @@
   {
     "guid": "com.nandbrew.savecleaner",
     "repo": "https://github.com/NANDbrew/SaveCleaner",
-    "version": "v0.3.5"
+    "version": "v0.4.1"
   },
   {
     "guid": "com.raddude.saveslotsplus",
@@ -567,7 +567,7 @@
   {
     "guid": "DogEggz",
     "repo": "https://github.com/DogEggz01/SwappableStaysail",
-    "version": "1.2.1"
+    "version": "1.2.4"
   },
   {
     "guid": "com.nandbrew.SWTimeScale",
@@ -577,7 +577,7 @@
   {
     "guid": "com.nandbrew.towableboats",
     "repo": "https://github.com/NANDbrew/TowableBoats",
-    "version": "v0.2.7"
+    "version": "v0.2.9"
   },
   {
     "guid": "DogEggz.unlimitedhammer",
@@ -587,7 +587,7 @@
   {
     "guid": "dogeggz.unstayedjunksailmast",
     "repo": "https://github.com/DogEggz01/UnstayedJunkSailMast",
-    "version": "1.2.8"
+    "version": "1.2.10"
   },
   {
     "guid": "com.nandbrew.Windicators",
@@ -597,7 +597,7 @@
   {
     "guid": "fluffyjesus.sailwind.topsailyards",
     "repo": "https://github.com/FluffyJesus/Topsail-Crossyards",
-    "version": "1.0"
+    "version": "1.0.7"
   },
   {
     "guid": "com.roy.dangerouswaters",
@@ -607,12 +607,12 @@
   {
     "guid": "com.dixiecapt.sailwind.oasishousefix",
     "repo": "https://github.com/Dixiecapt/Oasis-Trading-Company",
-    "version": "Oasis_Trading_Company_1.4.6"
+    "version": "Oasis_Trading_Company_1.4.8"
   },
   {
     "guid": "fluffyjesus.sailwind.studdingsails",
     "repo": "https://github.com/FluffyJesus/Studding-Sails",
-    "version": "1.0.0"
+    "version": "1.4.1"
   },
   {
     "guid": "com.nandbrew.npctalker",
@@ -622,7 +622,7 @@
   {
     "guid": "com.skeptic043.sailwind.alarmclock",
     "repo": "https://github.com/Skeptic043/sailwind-alarm-clock",
-    "version": "v0.2.0"
+    "version": "v0.3.0"
   },
   {
     "guid": "com.nandbrew.DynamicSailCenter",
@@ -637,7 +637,7 @@
   {
     "guid": "com.dixiecapt.sailwind.betterstoves",
     "repo": "https://github.com/Dixiecapt/Better-Stoves",
-    "version": "v1.0.0"
+    "version": "v1.0.20"
   },
   {
     "guid": "yourname.hatchtarp",
@@ -647,37 +647,37 @@
   {
     "guid": "com.keevi.performancetweaks",
     "repo": "https://github.com/KeeviDev/SailwindPerformanceTweaks",
-    "version": "v1.0.0"
+    "version": "v1.1.0"
   },
   {
     "guid": "com.vikingdmike.musicmod",
     "repo": "https://github.com/Viking-D-Mike/MusicMod",
-    "version": "v1.1.1"
+    "version": "v1.3.0"
   },
   {
     "guid": "DogEggz.ShipwrightTransport",
     "repo": "https://github.com/DogEggz01/ShipwrightTransportation",
-    "version": "0.1.3"
+    "version": "0.2.2"
   },
   {
     "guid": "com.skeptic043.sailwind.easysweeper",
     "repo": "https://github.com/Skeptic043/Sailwind-Easy-Sweeper",
-    "version": "v0.1.0"
+    "version": "v0.1.3"
   },
   {
     "guid": "com.skeptic043.sailwind.custompaintings",
     "repo": "https://github.com/Skeptic043/sailwind-custom-paintings",
-    "version": "v0.1.7"
+    "version": "v0.2.4"
   },
   {
     "guid": "com.roy.furstmate",
     "repo": "https://github.com/Dixiecapt/FurstMate",
-    "version": "v0.9.6-beta1"
+    "version": "v0.9.8-beta"
   },
   {
     "guid": "kap.saildamage",
     "repo": "https://github.com/FluffyJesus/Sail-Damage",
-    "version": "1.0.5"
+    "version": "1.0.6"
   },
   {
     "guid": "com.diamondminer99.hideui",
@@ -702,62 +702,62 @@
   {
     "guid": "fluffyjesus.sailwind.sailemblems",
     "repo": "https://github.com/FluffyJesus/Sail-Customization",
-    "version": "1.2.1"
+    "version": "1.2.2"
   },
   {
     "guid": "com.vikingdmike.adornosmod",
     "repo": "https://github.com/Viking-D-Mike/SailorsKeepsakes",
-    "version": "v1.0.0"
+    "version": "v1.2.0"
   },
   {
     "guid": "com.skeptic043.sailwind.voyagerecorder",
     "repo": "https://github.com/Skeptic043/sailwind-voyage-recorder",
-    "version": "v0.1.8"
+    "version": "v0.4.9"
   },
   {
     "guid": "vikingdmike.grapplinghook",
     "repo": "https://github.com/Viking-D-Mike/ThrowingHooks",
-    "version": "v1.0.0"
+    "version": "v1.0.5"
   },
   {
     "guid": "com.terraincognita",
     "repo": "https://github.com/FluffyJesus/Terra_Incognita",
-    "version": "0.1.0"
+    "version": "0.1.2"
   },
   {
     "guid": "com.skeptic043.sailwind.helmvr",
     "repo": "https://github.com/Skeptic043/Sailwind-HelmVR",
-    "version": "v0.10.4"
+    "version": "v0.11.2"
   },
   {
     "guid": "com.dixiecapt.sailwind.vittles",
     "repo": "https://github.com/Dixiecapt/Vittles",
-    "version": "v1.0.64"
+    "version": "v1.0.78-beta"
   },
   {
     "guid": "com.dixiecapt.sailwind.basecamp",
     "repo": "https://github.com/Dixiecapt/BaseCamp",
-    "version": "v0.1.3-beta"
+    "version": "v0.1.4-beta"
   },
   {
     "guid": "com.nandbrew.throwableropes",
     "repo": "https://github.com/NANDbrew/ThrowableRopes",
-    "version": "v0.0.1"
+    "version": "v0.1.0"
   },
   {
     "guid": "com.dixiecapt.sailwind.farming",
     "repo": "https://github.com/Dixiecapt/Merchant-Landholdings",
-    "version": "v0.37.8-beta"
+    "version": "v0.37.12-beta"
   },
   {
     "guid": "com.dixiecapt.sailwind.martellotower",
     "repo": "https://github.com/Dixiecapt/Tamarack-Island",
-    "version": "v0.22.11-beta"
+    "version": "v0.22.21-beta"
   },
   {
     "guid": "sanjuan.ship",
     "repo": "https://github.com/FluffyJesus/San_Juan",
-    "version": "1.0.0"
+    "version": "1.1.1"
   },
   {
     "guid": "vikingdmike.treasurehunt",
@@ -767,17 +767,17 @@
   {
     "guid": "com.diamondminer99.handoverhand",
     "repo": "https://github.com/DiamondMiner99/sailwind-handoverhand",
-    "version": "v0.1.0"
+    "version": "v0.1.2"
   },
   {
     "guid": "com.breathinglateens.sailwind",
     "repo": "https://github.com/FluffyJesus/Breathing-lateens",
-    "version": "1.0.1"
+    "version": "1.0.2"
   },
   {
     "guid": "com.skeptic043.sailwind.chartroomatsea",
     "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
-    "version": "v0.3.6"
+    "version": "v0.4.8"
   },
   {
     "guid": "com.airenelias.freehandcharting",
@@ -792,6 +792,6 @@
   {
     "guid": "com.swan.ship",
     "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
-    "version": "1.0.0"
+    "version": "1.1.1"
   }
 ]
