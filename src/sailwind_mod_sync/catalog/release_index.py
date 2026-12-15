@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sailwind_mod_sync.catalog.github import _has_mod_file, _is_mod_file, canonicalize_repo_url
-from sailwind_mod_sync.constants import GITHUB_RAW_RELEASE_INDEX, RELEASE_INDEX_MAX_AGE_SECONDS
+from sailwind_mod_sync.constants import RELEASE_INDEX_URL, RELEASE_INDEX_MAX_AGE_SECONDS
 from sailwind_mod_sync.fileutil import atomic_write_json
 from sailwind_mod_sync.http_util import HttpClient, HttpError, ProgressFn
 from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
@@ -150,7 +150,7 @@ def fetch_release_index(
     http: HttpClient,
     paths: AppPaths,
     *,
-    url: str = GITHUB_RAW_RELEASE_INDEX,
+    url: str = RELEASE_INDEX_URL,
     progress: ProgressFn | None = None,
 ) -> dict[str, Any] | None:
     """Download the shared release index with ETag caching, falling back to cache or None on error."""

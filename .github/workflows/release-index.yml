@@ -1,32 +1,37 @@
 name: Update release index
 
+# Builds release-index.json and publishes it with GitHub Pages at
+# https://<owner>.github.io/<repo>/release-index.json, where the app reads it.
+#
 # The index is rebuilt every RELEASE_INDEX_INTERVAL_MINUTES (a repository variable under
 # Settings > Secrets and variables > Actions > Variables), 120 when unset. The schedule only
-# wakes the job every 30 minutes to check, so 30 is the shortest interval. A manual run
-# always rebuilds.
+# wakes the check every 30 minutes, so 30 is the shortest interval. A manual run always
+# rebuilds.
 on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-index
   cancel-in-progress: false
 
 jobs:
-  update-index:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.due.outputs.due }}
     steps:
       - name: Decide whether the index is due
         id: due
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT: ${{ github.event_name }}
           INTERVAL_MINUTES: ${{ vars.RELEASE_INDEX_INTERVAL_MINUTES || '120' }}
         run: |
+          INDEX_URL="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/release-index.json"
           if [ "$EVENT" != "schedule" ]; then
             echo "due=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -34,9 +39,9 @@ jobs:
           case "$INTERVAL_MINUTES" in
             ''|*[!0-9]*) echo "::warning::RELEASE_INDEX_INTERVAL_MINUTES is not a number; using 120"; INTERVAL_MINUTES=120 ;;
           esac
-          last=$(gh api "repos/${{ github.repository }}/commits/release-index" --jq .commit.committer.date 2>/dev/null || true)
+          last=$(curl -fsSL "$INDEX_URL" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin).get("generated_at", ""))' 2>/dev/null || true)
           if [ -z "$last" ]; then
-            echo "No release index yet; building it."
+            echo "No published release index yet; building it."
             echo "due=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -50,46 +55,55 @@ jobs:
             echo "due=false" >> "$GITHUB_OUTPUT"
           fi
 
+  publish:
+    needs: check
+    if: needs.check.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}release-index.json
+    steps:
       - name: Check out catalog and generator
-        if: steps.due.outputs.due == 'true'
         uses: actions/checkout@v7
 
       - name: Set up Python
-        if: steps.due.outputs.due == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Install runtime dependencies
-        if: steps.due.outputs.due == 'true'
         run: python -m pip install --disable-pip-version-check httpx
 
-      - name: Load previous release index (if branch exists)
-        if: steps.due.outputs.due == 'true'
+      - name: Load the published release index
         run: |
+          INDEX_URL="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/release-index.json"
           mkdir -p /tmp/release-index-prev
-          if git ls-remote --exit-code --heads origin release-index >/dev/null 2>&1; then
-            git fetch --depth=1 origin release-index
-            git show origin/release-index:release-index.json > /tmp/release-index-prev/release-index.json || true
+          if ! curl -fsSL -o /tmp/release-index-prev/release-index.json "$INDEX_URL"; then
+            # Before the first Pages deploy, carry over the index from the old release-index branch.
+            rm -f /tmp/release-index-prev/release-index.json
+            if git ls-remote --exit-code --heads origin release-index >/dev/null 2>&1; then
+              git fetch --depth=1 origin release-index
+              git show origin/release-index:release-index.json > /tmp/release-index-prev/release-index.json || true
+            fi
           fi
 
       - name: Generate release-index.json
-        if: steps.due.outputs.due == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/build_release_index.py \
             --previous /tmp/release-index-prev/release-index.json \
-            --output /tmp/release-index-out/release-index.json
+            --output /tmp/release-index-site/release-index.json
 
-      - name: Publish to orphan release-index branch
-        if: steps.due.outputs.due == 'true'
-        run: |
-          cd /tmp/release-index-out
-          git init -b release-index
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release-index.json
-          git commit -m "Update release index"
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git push --force origin release-index:release-index
+      - name: Upload the Pages site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: /tmp/release-index-site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

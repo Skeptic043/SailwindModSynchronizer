@@ -11,7 +11,7 @@ from sailwind_mod_sync.catalog.release_index import (
     merge_release_index,
 )
 from sailwind_mod_sync.config import AppConfig
-from sailwind_mod_sync.constants import GITHUB_RAW_RELEASE_INDEX
+from sailwind_mod_sync.constants import RELEASE_INDEX_URL
 from sailwind_mod_sync.http_util import HttpClient
 from sailwind_mod_sync.manager import Manager
 from sailwind_mod_sync.models import CatalogEntry, ReleaseAsset, RemoteRelease
@@ -153,7 +153,7 @@ def test_scan_updates_with_index_uses_fresh_entries_and_falls_back_for_custom_re
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == GITHUB_RAW_RELEASE_INDEX:
+        if str(request.url) == RELEASE_INDEX_URL:
             return httpx.Response(200, json=index_payload)
         return httpx.Response(404)
 
@@ -249,7 +249,7 @@ def test_scan_updates_with_index_does_not_regress_newer_known_versions(paths: Ap
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == GITHUB_RAW_RELEASE_INDEX:
+        if str(request.url) == RELEASE_INDEX_URL:
             return httpx.Response(200, json=older_index)
         return httpx.Response(404)
 

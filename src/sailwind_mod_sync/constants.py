@@ -10,7 +10,6 @@ APP_REPO_NAME = "SailwindModSynchronizer"
 APP_CATALOG_BRANCH = "master"
 APP_CATALOG_MODLIST_PATH = "catalog/ModList.json"
 APP_CATALOG_VERSIONS_PATH = "catalog/release_versions.json"
-APP_RELEASE_INDEX_BRANCH = "release-index"
 APP_RELEASE_INDEX_PATH = "release-index.json"
 # The index is rebuilt every 2 hours by default; allow for late scheduled runs.
 RELEASE_INDEX_MAX_AGE_SECONDS = 3 * 60 * 60
@@ -55,9 +54,8 @@ GITHUB_RAW_APP_MODLIST = (
 GITHUB_RAW_APP_VERSIONS = (
     f"https://raw.githubusercontent.com/{APP_OWNER}/{APP_REPO_NAME}/{APP_CATALOG_BRANCH}/{APP_CATALOG_VERSIONS_PATH}"
 )
-GITHUB_RAW_RELEASE_INDEX = (
-    f"https://raw.githubusercontent.com/{APP_OWNER}/{APP_REPO_NAME}/{APP_RELEASE_INDEX_BRANCH}/{APP_RELEASE_INDEX_PATH}"
-)
+# Published by .github/workflows/release-index.yml with GitHub Pages.
+RELEASE_INDEX_URL = f"https://{APP_OWNER.lower()}.github.io/{APP_REPO_NAME}/{APP_RELEASE_INDEX_PATH}"
 
 THUNDERSTORE_PACK_API = (
     f"https://thunderstore.io/api/experimental/package/{BEPINEX_NAMESPACE}/{BEPINEX_PACK_NAME}/"
