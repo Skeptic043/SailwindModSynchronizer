@@ -1098,6 +1098,15 @@ RELEASE_LAYOUTS = [
             "Swan/Sounds/swan_bell.wav",
         ),
     ),
+    (
+        "siskyn/Sailwind_SmartLanterns",
+        "com.couladin.SmartLanterns",
+        "0.0.4",
+        "Smart_Lanterns.rar",
+        (
+            "Smart_Lanterns/Smart_Lanterns.dll",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1163,7 +1172,7 @@ def test_unavailable_or_obsolete_mods_are_not_listed():
     ids=[row[0] for row in RELEASE_LAYOUTS],
 )
 def test_catalog_release_resolves_and_preserves_plugin_payload(
-    tmp_path, repo, guid, version_raw, asset_name, files
+    tmp_path, monkeypatch, repo, guid, version_raw, asset_name, files
 ):
     entries = merge_catalog(*_catalog_data())
     matching = [entry for entry in entries if guid in entry.guids]
@@ -1174,7 +1183,22 @@ def test_catalog_release_resolves_and_preserves_plugin_payload(
     assert entry.available
 
     payload = b"fixture plugin or asset contents"
-    if asset_name.lower().endswith(".zip"):
+    if asset_name.lower().endswith((".7z", ".rar")):
+        # The fixture is a zip under the archive's name; unpacking real .7z and .rar files is
+        # covered in test_archive_import.py. Here the download must still go through the repack.
+        import shutil
+
+        from sailwind_mod_sync.library import download as download_module
+
+        repacked: list[str] = []
+
+        def fake_repack(archive, dest_zip):
+            repacked.append(archive.name)
+            shutil.copyfile(archive, dest_zip)
+            return dest_zip
+
+        monkeypatch.setattr(download_module, "repack_as_zip", fake_repack)
+    if asset_name.lower().endswith((".zip", ".7z", ".rar")):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
             for name in files:
@@ -1220,6 +1244,8 @@ def test_catalog_release_resolves_and_preserves_plugin_payload(
     )
     assert meta.plugin_folders == entry.plugin_folders
     assert meta.version_raw == version_raw
+    if asset_name.lower().endswith((".7z", ".rar")):
+        assert repacked == [asset_name]
     extracted = store.mod_extracted(meta.guid, meta.version)
     extracted_names = {path.name for path in extracted.rglob("*") if path.is_file()}
     # All runtime binaries and asset files must survive folder filtering.

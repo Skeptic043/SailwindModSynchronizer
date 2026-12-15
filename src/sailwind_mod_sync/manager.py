@@ -27,6 +27,7 @@ from sailwind_mod_sync.catalog.github import (
     fetch_readme,
     fetch_release,
     latest_releases,
+    MOD_FILE_SUFFIXES,
     list_releases,
     parse_repo_url,
     release_version,
@@ -434,13 +435,13 @@ class Manager:
             for asset in release.assets
             if asset.name
             and asset.download_url
-            and asset.name.lower().endswith((".zip", ".dll"))
+            and asset.name.lower().endswith(MOD_FILE_SUFFIXES)
             and "source" not in asset.name.lower()
         ]
         if not assets:
             names = ", ".join(asset.name for asset in release.assets if asset.name) or "none"
             raise FileNotFoundError(
-                f"Release has no zip or dll download (files: {names}). "
+                f"Release has no zip, dll, 7z or rar download (files: {names}). "
                 "This GitHub release only has source code, or no files at all."
             )
         discovered = []
@@ -457,6 +458,8 @@ class Manager:
                     release_url=release.html_url,
                     repo_url=repo,
                 )
+                if needs_repack(dest):
+                    dest = repack_as_zip(dest, dest.with_suffix(".zip"))
                 hints = (ref.repo, asset.name or "")
                 discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints))
         custom = load_custom_catalog(self.paths)

@@ -139,3 +139,43 @@ def test_oversized_archive_is_refused(tmp_path: Path, monkeypatch: pytest.Monkey
     archive = _write_7z(tmp_path / "Big.7z", {"big.bin": b"x" * 100})
     with pytest.raises(ExtractError, match="unpacks to"):
         repack_as_zip(archive, tmp_path / "Big.zip")
+
+
+def test_7z_release_download_is_stored_as_a_zip(tmp_path: Path) -> None:
+    from sailwind_mod_sync.library.download import ensure_mod_artifact
+    from sailwind_mod_sync.library.store import LibraryStore
+
+    repo = "example/SevenZipMod"
+    asset_name = "SevenZipMod-1.0.0.7z"
+    archive_bytes = _write_7z(tmp_path / asset_name, {
+        "SevenZipMod/SevenZipMod.dll": _dll_bytes("com.example.sevenzipmod", "1.0.0"),
+    }).read_bytes()
+    asset_url = f"https://github.com/{repo}/releases/download/v1.0.0/{asset_name}"
+    release = {
+        "tag_name": "v1.0.0",
+        "name": "v1.0.0",
+        "html_url": f"https://github.com/{repo}/releases/tag/v1.0.0",
+        "assets": [{"name": asset_name, "browser_download_url": asset_url}],
+    }
+
+    class ReleaseHttp:
+        token = ""
+
+        def get_json(self, url, extra_headers=None, etag=None):
+            return release, None, False
+
+        def download(self, url, dest, progress=None):
+            assert url == asset_url
+            dest.write_bytes(archive_bytes)
+
+    store = LibraryStore(AppPaths(tmp_path / "data"))
+    meta = ensure_mod_artifact(
+        store, ReleaseHttp(), guid="com.example.sevenzipmod", repo=f"https://github.com/{repo}",
+        version="1.0.0", version_raw="v1.0.0", plugin_folders=["SevenZipMod"],
+    )
+
+    assert meta.plugin_folders == ["SevenZipMod"]
+    assert (store.mod_extracted(meta.guid, meta.version) / "SevenZipMod" / "SevenZipMod.dll").is_file()
+    stored = store.mod_zip_path(meta.guid, meta.version, meta)
+    assert stored.name == "SevenZipMod-1.0.0.zip"
+    assert not list(store.mod_dir(meta.guid, meta.version).glob("*.7z")), "the .7z was kept beside the zip"
