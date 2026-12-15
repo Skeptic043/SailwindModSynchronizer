@@ -1526,11 +1526,8 @@ class MainWindow(QMainWindow):
         self._run(lambda progress: self.manager.scan_updates(live=True, progress=progress), self._updates_scanned, "Scanning repositories…")
 
     def _maybe_auto_scan_mods(self) -> None:
-        """Kick off a quiet background mod-update scan after startup."""
+        """Kick off a quiet background mod-update scan after startup using the shared release index."""
         if not self.manager.config.auto_scan_mods:
-            return
-        if not self.manager.config.token():
-            log.info("Skipping automatic mod update scan: no GitHub token configured")
             return
         if self._busy or self._mod_scan_running or self._catalog_refresh_running():
             log.info("Deferring automatic mod update scan: another task is running")
@@ -1551,7 +1548,7 @@ class MainWindow(QMainWindow):
         queued = Qt.ConnectionType.QueuedConnection
         bridge.finished.connect(self._mod_scan_finished, queued)
         bridge.failed.connect(self._mod_scan_failed, queued)
-        work = lambda progress: self.manager.scan_updates(live=True, progress=progress)
+        work = lambda progress: self.manager.scan_updates(live=True, use_index=True, progress=progress)
         QTimer.singleShot(0, lambda: run_background(work, bridge))
 
     def _clear_mod_scan(self) -> None:
@@ -1566,7 +1563,12 @@ class MainWindow(QMainWindow):
     def _mod_scan_finished(self, _result) -> None:
         self._clear_mod_scan()
         self._reload_views()
-        self.statusBar().showMessage("Update scan complete")
+        if self.manager.last_update_scan_skipped and not self.manager.last_update_scan_checked:
+            self.statusBar().showMessage("Update scan skipped: release index unavailable")
+        elif self.manager.last_update_scan_skipped:
+            self.statusBar().showMessage("Update scan partially complete")
+        else:
+            self.statusBar().showMessage("Update scan complete")
 
     def _mod_scan_failed(self, message: str) -> None:
         self._clear_mod_scan()
