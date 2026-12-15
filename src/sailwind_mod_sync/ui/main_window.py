@@ -2190,7 +2190,7 @@ class MainWindow(QMainWindow):
             self,
             "Import mod file",
             "",
-            "Mod files (*.dll *.zip);;DLL (*.dll);;Zip (*.zip)",
+            "Mod files (*.dll *.zip *.7z *.rar);;DLL (*.dll);;Archives (*.zip *.7z *.rar)",
         )
         if not paths:
             return
@@ -2219,7 +2219,7 @@ class MainWindow(QMainWindow):
             self,
             f"Import file for {guid}",
             "",
-            "Mod files (*.dll *.zip);;DLL (*.dll);;Zip (*.zip)",
+            "Mod files (*.dll *.zip *.7z *.rar);;DLL (*.dll);;Archives (*.zip *.7z *.rar)",
         )
         if not path:
             return

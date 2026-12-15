@@ -14,7 +14,7 @@ Mods come from [ModVersionChecker](https://github.com/bryon82/SailwindModVersion
 
 - Pick or create a ModPack on the left, then add mods to it with **Add to pack** on the **Catalog** tab. Right-click a mod and choose **Show Details** for more about it.
 - On the **Pack** tab, the check box beside a mod turns it on or off, and the version column allows you to choose a different version to use.
-- **Import Mod DLL/ZIP** adds a mod from a file, for mods that are not on GitHub or GitLab.
+- **Import Mod DLL/ZIP** adds a mod from a file, for mods that are not on GitHub or GitLab. It also takes `.7z` and `.rar` archives; RAR needs `bsdtar`, which Windows 10 and later include as `tar.exe` and SteamOS includes too.
 - **Copy** and **Paste** share a ModPack as text.
 - **Export** and **Import** share a ModPack as a file.
 - **Launch Vanilla** starts the game without mods.
