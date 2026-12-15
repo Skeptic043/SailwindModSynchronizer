@@ -5,6 +5,8 @@ DEFAULT_GAME_PATH = r"D:\SteamLibrary\steamapps\common\Sailwind"
 APP_NAME = "Sailwind Mod Synchronizer"
 APP_VERSION = "0.10.0"
 APP_REPO = "https://github.com/foxyv/SailwindModSynchronizer"
+# Help for people whose system can't open .rar mods (no bsdtar).
+RAR_HELP_URL = f"{APP_REPO}/blob/master/docs/rar.md"
 APP_OWNER = "foxyv"
 APP_REPO_NAME = "SailwindModSynchronizer"
 APP_CATALOG_BRANCH = "master"

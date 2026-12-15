@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from sailwind_mod_sync.constants import RAR_HELP_URL
 from sailwind_mod_sync.library.extract import ExtractError
 
 REPACKED_SUFFIXES = (".7z", ".rar")
@@ -23,6 +24,16 @@ IMPORTABLE_SUFFIXES = (".dll", ".zip", *REPACKED_SUFFIXES)
 MAX_UNPACKED_BYTES = 4 * 1024**3
 MAX_ENTRIES = 50_000
 TOOL_TIMEOUT_SECONDS = 600
+
+class RarToolMissing(ExtractError):
+    """bsdtar, needed to open .rar files, isn't installed. The message links to the help page."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name} is a .rar file, and opening it needs bsdtar, which wasn't found on this computer.\n\n"
+            f"How to install it, or re-pack the mod as a .zip instead:\n{RAR_HELP_URL}"
+        )
+
 
 _CONVERT_HINT = "Extract it and zip its contents, then import the .zip."
 
@@ -138,10 +149,7 @@ _VERBOSE_RE = re.compile(r"^(\S)\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s")
 def _unpack_rar(archive: Path, root: Path) -> None:
     tool = find_bsdtar()
     if tool is None:
-        raise ExtractError(
-            f"Importing {archive.name} needs bsdtar (libarchive), which wasn't found. "
-            f"Install it with your system's package manager, or: {_CONVERT_HINT}"
-        )
+        raise RarToolMissing(archive.name)
     # The archive path goes after -f, so a name starting with "-" isn't read as an option.
     names = [line for line in _run_bsdtar(tool, ["-tf", str(archive)], archive).splitlines() if line]
     _check_names(archive.name, names)

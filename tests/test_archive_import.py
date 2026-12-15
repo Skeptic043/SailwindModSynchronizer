@@ -130,8 +130,9 @@ def test_rar_without_bsdtar_explains_what_to_do(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(archives, "find_bsdtar", lambda: None)
     archive = tmp_path / "QuickSave.rar"
     archive.write_bytes(RAR5_SAMPLE)
-    with pytest.raises(ExtractError, match="needs bsdtar"):
+    with pytest.raises(archives.RarToolMissing, match="needs bsdtar") as raised:
         repack_as_zip(archive, tmp_path / "QuickSave.zip")
+    assert "https://github.com/foxyv/SailwindModSynchronizer/blob/master/docs/rar.md" in str(raised.value)
 
 
 def test_oversized_archive_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,3 +180,37 @@ def test_7z_release_download_is_stored_as_a_zip(tmp_path: Path) -> None:
     stored = store.mod_zip_path(meta.guid, meta.version, meta)
     assert stored.name == "SevenZipMod-1.0.0.zip"
     assert not list(store.mod_dir(meta.guid, meta.version).glob("*.7z")), "the .7z was kept beside the zip"
+
+
+def test_rar_release_without_bsdtar_links_the_help_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sailwind_mod_sync.library.download import ensure_mod_artifact
+    from sailwind_mod_sync.library.store import LibraryStore
+
+    monkeypatch.setattr(archives, "find_bsdtar", lambda: None)
+    repo = "siskyn/Sailwind_SmartLanterns"
+    asset_url = f"https://github.com/{repo}/releases/download/0.0.4/Smart_Lanterns.rar"
+    release = {
+        "tag_name": "0.0.4",
+        "html_url": f"https://github.com/{repo}/releases/tag/0.0.4",
+        "assets": [{"name": "Smart_Lanterns.rar", "browser_download_url": asset_url}],
+    }
+
+    class ReleaseHttp:
+        token = ""
+
+        def get_json(self, url, extra_headers=None, etag=None):
+            return release, None, False
+
+        def download(self, url, dest, progress=None):
+            dest.write_bytes(RAR5_SAMPLE)
+
+    store = LibraryStore(AppPaths(tmp_path / "data"))
+    with pytest.raises(archives.RarToolMissing) as raised:
+        ensure_mod_artifact(
+            store, ReleaseHttp(), guid="com.couladin.SmartLanterns", repo=f"https://github.com/{repo}",
+            version="0.0.4", version_raw="0.0.4", plugin_folders=["Smart_Lanterns"],
+        )
+    message = str(raised.value)
+    assert "docs/rar.md" in message
+    assert "Import Mod DLL/ZIP" not in message, "should not send people to download the .rar by hand"
+    assert not list(store.mod_dir("com.couladin.SmartLanterns", "0.0.4").glob("*.rar"))

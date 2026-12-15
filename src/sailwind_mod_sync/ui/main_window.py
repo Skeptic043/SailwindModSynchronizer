@@ -39,7 +39,7 @@ from shiboken6 import isValid
 from sailwind_mod_sync.catalog.custom import same_repo, source_key
 from sailwind_mod_sync.catalog.github import GitHubDownloadError, repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
-from sailwind_mod_sync.constants import APP_NAME, APP_REPO, APP_VERSION, CATALOG_REFRESH_HOURS, REPLACED_FOLDERS_DIR
+from sailwind_mod_sync.constants import APP_NAME, APP_REPO, APP_VERSION, CATALOG_REFRESH_HOURS, RAR_HELP_URL, REPLACED_FOLDERS_DIR
 from sailwind_mod_sync.game.backup import BackupError, inspect_bepinex_zip
 from sailwind_mod_sync.game.proton import (
     PrefixChangeError,
@@ -2941,10 +2941,11 @@ class MainWindow(QMainWindow):
         self._clear_busy()
         text = (message or "").strip() or "The task failed."
         log.error("UI task failed: %s", text)
-        if GitHubDownloadError.is_help_text(text):
+        rar_help = RAR_HELP_URL in text
+        if GitHubDownloadError.is_help_text(text) or rar_help:
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle(GitHubDownloadError.title)
+            box.setWindowTitle("RAR support needed" if rar_help else GitHubDownloadError.title)
             box.setTextFormat(Qt.TextFormat.RichText)
             box.setText(help_text_to_html(text))
             for label in box.findChildren(QLabel):
