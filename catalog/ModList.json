@@ -928,5 +928,29 @@
     "repo": "https://github.com/FluffyJesus/Breathing-lateens",
     "name": "Breathing Lateens",
     "plugin_folders": ["BreathingLateens"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.chartroomatsea",
+    "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
+    "name": "Chartroom at Sea",
+    "plugin_folders": ["ChartroomAtSea"]
+  },
+  {
+    "guid": "com.airenelias.freehandcharting",
+    "repo": "https://github.com/airenelias/SailwindMods",
+    "name": "Freehand Charting",
+    "plugin_folders": ["FreehandCharting"]
+  },
+  {
+    "guid": "DogEggz.MoreDreams",
+    "repo": "https://github.com/DogEggz01/MoreDreams",
+    "name": "More Dreams",
+    "plugin_folders": ["MoreDreams"]
+  },
+  {
+    "guid": "com.swan.ship",
+    "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
+    "name": "Swan",
+    "plugin_folders": ["Swan"]
   }
 ]

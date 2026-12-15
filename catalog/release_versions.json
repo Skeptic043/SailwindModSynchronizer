@@ -773,5 +773,25 @@
     "guid": "com.breathinglateens.sailwind",
     "repo": "https://github.com/FluffyJesus/Breathing-lateens",
     "version": "1.0.1"
+  },
+  {
+    "guid": "com.skeptic043.sailwind.chartroomatsea",
+    "repo": "https://github.com/Skeptic043/Chartroom-at-Sea",
+    "version": "v0.3.6"
+  },
+  {
+    "guid": "com.airenelias.freehandcharting",
+    "repo": "https://github.com/airenelias/SailwindMods",
+    "version": "1.0.1"
+  },
+  {
+    "guid": "DogEggz.MoreDreams",
+    "repo": "https://github.com/DogEggz01/MoreDreams",
+    "version": "1.0.0"
+  },
+  {
+    "guid": "com.swan.ship",
+    "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
+    "version": "1.0.0"
   }
 ]
