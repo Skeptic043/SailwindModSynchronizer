@@ -2166,3 +2166,55 @@ def test_read_plugins_follow_a_new_download_of_the_same_version(paths: AppPaths,
 
     assert manager.dependents(pack.id, "com.example.api") == []
     manager.close()
+
+
+def test_install_declared_plugin_from_custom_repo_only_installs_its_folder(manager, tmp_path, monkeypatch):
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+
+    archive = tmp_path / "Both.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in ("Alpha", "Beta"):
+            plugin = (f"example.{name.lower()}", f"{name} Mod", "1.0.0")
+            zf.writestr(f"{name}Mod/{name}.dll", managed_dll((plugin,)))
+
+    def fetch(*args, **kwargs):
+        assets = [ReleaseAsset(name, f"https://example/{name}") for name in ("Both.zip", "Extras.zip")]
+        return RemoteRelease(tag="v1.0.0", name="v1.0.0", assets=assets)
+
+    def download(url, dest, progress=None):
+        if dest.name == "Extras.zip":
+            with zipfile.ZipFile(dest, "w") as zf:
+                zf.writestr("manual.txt", "Help")
+        else:
+            dest.write_bytes(archive.read_bytes())
+
+    monkeypatch.setattr(manager.http, "download", download)
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", fetch)
+    monkeypatch.setattr("sailwind_mod_sync.library.download.fetch_release", fetch)
+    repo = "https://github.com/example/Both"
+    entries = manager.add_catalog_repo(repo)
+    assert sorted(entry.name for entry in entries) == ["Alpha Mod", "Beta Mod"]
+    pack = manager.packs.create("Separate")
+    pin = manager.install_mod(pack.id, "example.alpha", repo=repo)
+    plugins = manager.packs.plugins_dir(pack.id)
+    assert [p.name for p in plugins.iterdir()] == ["AlphaMod"]
+    assert pin.plugin_folders == ["AlphaMod"]
+    assert (plugins / "AlphaMod/Alpha.dll").is_file()
+    assert manager.packs.get(pack.id).find_mod("example.beta") is None
+    manager.install_mod(pack.id, "example.beta", repo=repo)
+    assert (plugins / "BetaMod/Beta.dll").is_file()
+    assert (plugins / "AlphaMod/Alpha.dll").is_file()
+
+
+def test_multiple_generic_folders_select_by_dll_name(tmp_path):
+    from sailwind_mod_sync.library.extract import normalize_plugin_archive
+
+    archive = tmp_path / "Generic.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("mod/Alpha.dll", b"alpha")
+        zf.writestr("mods/Beta.dll", b"beta")
+    for name in ("Alpha", "Beta"):
+        dest = tmp_path / name
+        assert normalize_plugin_archive(archive, dest, keep_folders=[name]) == [name]
+        assert (dest / name / f"{name}.dll").is_file()

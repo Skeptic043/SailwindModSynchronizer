@@ -461,7 +461,7 @@ class Manager:
                 if needs_repack(dest):
                     dest = repack_as_zip(dest, dest.with_suffix(".zip"))
                 hints = (ref.repo, asset.name or "")
-                discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints))
+                discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints, for_catalog=True))
         custom = load_custom_catalog(self.paths)
         added: list[CatalogEntry] = []
         seen: set[str] = set()
@@ -475,12 +475,12 @@ class Manager:
                 skipped.append(existing.name or existing.primary_guid)
                 continue
             seen.add(guid)
-            folder = (getattr(unit, "name", None) or "").strip()
+            folder = unit.plugin_folder
             entry = CatalogEntry(
                 repo=repo,
                 guids=[guid],
                 primary_guid=guid,
-                name=folder or catalog_mod_name(guid),
+                name=unit.name.strip() or folder or catalog_mod_name(guid),
                 latest_raw=version_raw,
                 latest_version=version,
                 available=bool(version),
