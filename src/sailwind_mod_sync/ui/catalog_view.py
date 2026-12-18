@@ -367,11 +367,13 @@ def _entry_matches_filter(entry: CatalogEntry, query: str) -> bool:
 
 
 def _in_pack_row_background(widget: QWidget) -> QColor:
-    base = widget.palette().color(QPalette.ColorRole.Base)
-    tint = base.lighter(118)
-    if tint == base:
-        tint = base.darker(104)
-    return tint
+    palette = widget.palette()
+    base = palette.color(QPalette.ColorRole.Base)
+    text = palette.color(QPalette.ColorRole.Text)
+    accent = palette.color(QPalette.ColorRole.Highlight)
+    # Blend towards text as well as the theme accent so even black and white bases change.
+    channels = zip(base.getRgb()[:3], text.getRgb()[:3], accent.getRgb()[:3])
+    return QColor(*((41 * bg + 6 * fg + 3 * highlight) // 50 for bg, fg, highlight in channels))
 
 
 def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> CatalogEntry | None:
