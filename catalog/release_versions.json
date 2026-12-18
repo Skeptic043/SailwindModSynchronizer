@@ -798,5 +798,25 @@
     "guid": "com.couladin.SmartLanterns",
     "repo": "https://github.com/siskyn/Sailwind_SmartLanterns",
     "version": "0.0.4"
+  },
+  {
+    "guid": "vikingdmike.booksandpaints",
+    "repo": "https://github.com/Viking-D-Mike/BooksAndPaints",
+    "version": "v1.1.0"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.gallusholdfix",
+    "repo": "https://github.com/Dixiecapt/Gallus-Refit",
+    "version": "v1.6.4"
+  },
+  {
+    "guid": "com.skeptic043.sailwind.modprofiler",
+    "repo": "https://github.com/Skeptic043/Sailwind-Mod-Profiler",
+    "version": "v0.2.8"
+  },
+  {
+    "guid": "com.kingcam16.realisticskies",
+    "repo": "https://github.com/FluffyJesus/Realistic-Skies",
+    "version": "2.3.0F-5.1"
   }
 ]
