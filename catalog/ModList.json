@@ -958,5 +958,23 @@
     "repo": "https://github.com/siskyn/Sailwind_SmartLanterns",
     "name": "Smart Lanterns",
     "plugin_folders": ["Smart_Lanterns"]
+  },
+  {
+    "guid": "vikingdmike.booksandpaints",
+    "repo": "https://github.com/Viking-D-Mike/BooksAndPaints",
+    "name": "Books & Paints",
+    "plugin_folders": ["BibliotecaMod"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.gallusholdfix",
+    "repo": "https://github.com/Dixiecapt/Gallus-Refit",
+    "name": "Gallus Refit",
+    "plugin_folders": ["GallusRefitSupportPatch"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.modprofiler",
+    "repo": "https://github.com/Skeptic043/Sailwind-Mod-Profiler",
+    "name": "Sailwind Mod Profiler",
+    "plugin_folders": ["SailwindModProfiler"]
   }
 ]
