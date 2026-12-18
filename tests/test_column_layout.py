@@ -89,16 +89,12 @@ def test_column_menu_never_hides_mod_on_or_row_buttons() -> None:
     app = _app()
     pack_view, catalog_view = PackView(), CatalogView()
     try:
-        for view, locked in ((pack_view, {"On", "Mod", "Actions"}), (catalog_view, {"Name"})):
+        for view, locked in ((pack_view, {"On", "Mod", "Actions"}), (catalog_view, {"Name", "Pack"})):
             menu = view.columns.fill_menu(QMenu())
             toggles = {action.text(): action for action in menu.actions() if action.isCheckable()}
             assert "" not in toggles
             assert {text for text, action in toggles.items() if not action.isEnabled()} == locked
-            if view is pack_view:
-                changed = toggles.pop("Last changed")
-                assert not changed.isChecked()
-                changed.trigger()
-                assert not view.table.isColumnHidden(6)
+            assert "Last changed" not in toggles
             assert all(action.isChecked() for action in toggles.values())
             menu.deleteLater()
     finally:
@@ -176,36 +172,23 @@ def test_damaged_saved_columns_fall_back_safely(tmp_path: Path) -> None:
     app.processEvents()
 
 
-def test_old_pack_layout_keeps_visible_headers_and_movable_last_changed():
+def test_pack_drops_last_changed_column_from_saved_layout():
     from PySide6.QtWidgets import QTableWidget
 
     app = _app()
-    old = QTableWidget(0, 6)
+    old = QTableWidget(0, 7)
     header = old.horizontalHeader()
-    header.setSectionsMovable(True)
+    header.moveSection(6, 1)
     header.hideSection(2)
-    header.resizeSection(1, 231)
-    header.moveSection(4, 1)
+    header.resizeSection(1, 241)
+    header.moveSection(header.visualIndex(5), 2)
     view = PackView()
-    view.columns.restore_state(header.saveState(), None)
+    view.columns.restore_state(header.saveState(), "6:0")
     h = view.table.horizontalHeader()
-    assert h.isSectionHidden(6)
-    assert h.isSectionHidden(2) and h.sectionSize(1) == 231 and h.logicalIndex(1) == 4
+    assert view.table.columnCount() == h.count() == 6
+    assert h.isSectionHidden(2) and h.sectionSize(1) == 241 and h.logicalIndex(1) == 5
+    assert sorted(h.logicalIndex(i) for i in range(6)) == list(range(6))
     assert view.table.horizontalHeaderItem(5).text() == "Actions"
-    view.columns.set_column_shown(6, True)
-    assert h.sectionsMovable()
-    h.moveSection(h.visualIndex(6), 1)
-    again = PackView()
-    again.columns.restore_state(*view.columns.save_state())
-    restored = again.table.horizontalHeader()
-    assert restored.logicalIndex(1) == 6
-    position = 0
-    for i in range(7):
-        logical = restored.logicalIndex(i)
-        if not restored.isSectionHidden(logical):
-            assert restored.sectionPosition(logical) == position
-            position += restored.sectionSize(logical)
-    assert position == restored.length()
     app.processEvents()
 
 
@@ -218,7 +201,45 @@ def test_pack_history_on_name_and_version():
     pack.mods[0].added_at = "2026-07-10T12:00:00+00:00"
     pack.mods[0].updated_at = "2027-01-10T12:00:00+00:00"
     view.set_pack(pack, _catalog())
-    for cell in (view.table.item(0, 1), view.table.item(0, 3), view.table.cellWidget(0, 3), view.table.item(0, 6)):
+    for cell in (view.table.item(0, 1), view.table.item(0, 3), view.table.cellWidget(0, 3)):
         assert "2026" in cell.toolTip() and "2027" in cell.toolTip()
     assert "github.com" in view.table.item(0, 1).toolTip()
+    app.processEvents()
+
+
+def test_catalog_repository_toggle_and_dates_survive_sort_and_restart():
+    from PySide6.QtWidgets import QTableWidget, QPushButton
+
+    app = _app()
+    old = QTableWidget(0, 6)
+    old.setColumnHidden(2, True)
+    old.horizontalHeader().moveSection(4, 1)
+    first = CatalogView()
+    first.columns.restore_state(old.horizontalHeader().saveState(), None)
+    table = first.table
+    h = table.horizontalHeader()
+    assert h.logicalIndex(1) == 4 and h.isSectionHidden(2)
+    assert table.horizontalHeaderItem(5).text() == "Pack"
+    assert table.horizontalHeaderItem(6).text() == "Repository"
+    assert table.horizontalHeaderItem(7).text() == "Last updated"
+    assert h.sectionPosition(7) >= 0
+    menu = first.columns.fill_menu(QMenu())
+    next(a for a in menu.actions() if a.text() == "Repository").trigger()
+    view = CatalogView()
+    view.columns.restore_state(*first.columns.save_state())
+    assert view.table.isColumnHidden(6) and not view.table.isColumnHidden(5)
+    entries = _catalog()[:3]
+    entries[0].published_at = "2025-09-10T12:00:00Z"
+    entries[1].published_at = "2026-01-10T12:00:00Z"
+    view.set_data(entries, _pack({}))
+    h = view.table.horizontalHeader()
+    h.setSortIndicator(7, Qt.SortOrder.AscendingOrder)
+    dates = [view.table.item(row, 7).text() for row in range(3)]
+    assert dates == ["—", "10 Sep 2025", "10 Jan 2026"]
+    clicked = []
+    view.install_requested.connect(lambda guid, repo: clicked.append(guid))
+    view.table.cellWidget(2, 5).findChild(QPushButton).click()
+    assert clicked == [entries[1].primary_guid]
+    view.columns.set_column_shown(6, True)
+    assert "GitHub" in view.table.cellWidget(2, 6).findChild(QPushButton).text()
     app.processEvents()

@@ -1,5 +1,12 @@
 # Change Log
 
+## 0.11.1rc3 (Private test build)
+
+- Hover over a mod name or installed version in your pack to see its history. The Last changed column has been removed.
+- In the catalog, Last updated shows when the listed release was published. A dash means the date is unavailable.
+- Pack and Repository now have separate columns. Right-click a heading to hide the browser buttons.
+- Skipping a release disables Update until you stop skipping it or a newer release becomes available.
+
 ## 0.11.1rc2 (Private test build)
 
 - Last changed no longer covers the other headings when you open a pack with an older column layout. You can drag it like the other headings. Update and Remove now sit under Actions.

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from sailwind_mod_sync.catalog.custom import is_hidden, same_repo, source_key
 from sailwind_mod_sync.catalog.github import repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
+from sailwind_mod_sync.catalog.release_index import parse_utc
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
 from sailwind_mod_sync.ui.links import repo_button
 from sailwind_mod_sync.ui.tables import (
@@ -29,7 +30,7 @@ from sailwind_mod_sync.ui.tables import (
     version_sort_key,
 )
 
-NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN = range(6)
+NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN, REPO_COLUMN, DATE_COLUMN = range(8)
 _SOURCE_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
@@ -65,11 +66,18 @@ class CatalogView(QWidget):
         )
         self.add_repo_clicked = add_repo.clicked
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Name", "Source", "GUID", "Latest", "Status", ""])
-        enable_column_resize(self.table, [180, 170, 240, 90, 140, 260])
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels([
+            "Name", "Source", "GUID", "Latest", "Status", "Pack", "Repository", "Last updated",
+        ])
+        metrics = self.table.fontMetrics()
+        pack_width = max(112, metrics.horizontalAdvance("Switch source") + 28)
+        repo_width = max(165, metrics.horizontalAdvance("Open GitHub in Browser") + 28)
+        date_width = max(120, metrics.horizontalAdvance("Last updated") + 36)
+        enable_column_resize(self.table, [180, 155, 210, 100, 135, pack_width, repo_width, date_width])
+        self.table.horizontalHeader().moveSection(DATE_COLUMN, STATUS_COLUMN)
         enable_column_sort(self.table, default_column=NAME_COLUMN)
-        self.columns = ColumnLayout(self.table, locked={NAME_COLUMN, ACTIONS_COLUMN})
+        self.columns = ColumnLayout(self.table, locked={NAME_COLUMN, ACTIONS_COLUMN}, previous_count=6)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setToolTip("Double-click a mod for details")
@@ -140,21 +148,24 @@ class CatalogView(QWidget):
                     self.table.setItem(index, LATEST_COLUMN, sortable_item(latest, latest_key))
                     status = _catalog_status(entry, self._pack, prereleases=self._prereleases)
                     self.table.setItem(index, STATUS_COLUMN, sortable_item(status))
-                    self.table.setItem(index, ACTIONS_COLUMN, sortable_item(""))
-                    actions = self._row_actions(entry)
-                    self.table.setCellWidget(index, ACTIONS_COLUMN, actions)
+                    published = parse_utc(entry.published_at)
+                    local = published.astimezone() if published else None
+                    date = sortable_item(local.strftime("%d %b %Y") if local else "—",
+                                         published.timestamp() if published else float("-inf"))
+                    date.setToolTip(
+                        f"{entry.latest_raw} published {local:%d %b %Y, %H:%M}" if local
+                        else "Release date unavailable. Try Tools → Check for mod updates."
+                    )
+                    self.table.setItem(index, DATE_COLUMN, date)
+                    self._set_actions(index, entry)
                     if key == self._revealed_key:
-                        _paint_row(self.table, index, revealed_bg, actions, revealed_fg)
+                        _paint_row(self.table, index, revealed_bg, revealed_fg)
                     elif _pinned_from_entry(entry, self._pack) is not None:
-                        _paint_row(self.table, index, in_pack_bg, actions)
+                        _paint_row(self.table, index, in_pack_bg)
         finally:
             self._syncing_table = False
 
-    def _row_actions(self, entry: CatalogEntry) -> QWidget:
-        actions = QWidget()
-        actions_layout = QHBoxLayout(actions)
-        actions_layout.setContentsMargins(4, 0, 4, 0)
-        actions_layout.addWidget(repo_button(entry.repo, actions))
+    def _set_actions(self, row: int, entry: CatalogEntry) -> None:
         label, tip = catalog_pack_button(entry, self._pack, prereleases=self._prereleases)
         button = QPushButton(label)
         button.setEnabled(entry.available and self._pack is not None)
@@ -162,9 +173,14 @@ class CatalogView(QWidget):
         button.clicked.connect(
             lambda _=False, value=entry: self.install_requested.emit(value.primary_guid, value.repo)
         )
-        actions_layout.addWidget(button)
-        self._enable_row_context_menu(actions, entry)
-        return actions
+        for column, control in ((ACTIONS_COLUMN, button), (REPO_COLUMN, repo_button(entry.repo))):
+            cell = QWidget()
+            layout = QHBoxLayout(cell)
+            layout.setContentsMargins(4, 0, 4, 0)
+            layout.addWidget(control)
+            self._enable_row_context_menu(cell, entry)
+            self.table.setItem(row, column, sortable_item(""))
+            self.table.setCellWidget(row, column, cell)
 
     def reveal_mod(self, guid: str, repo: str = "") -> bool:
         target = _entry_for_mod(self._entries, guid, repo)
@@ -221,11 +237,10 @@ class CatalogView(QWidget):
         self._revealed_key = ""
         if row < 0:
             return
-        actions = self.table.cellWidget(row, ACTIONS_COLUMN)
-        _clear_row_paint(self.table, row, actions)
+        _clear_row_paint(self.table, row)
         entry = self._entries_by_key.get(key)
-        if entry is not None and _pinned_from_entry(entry, self._pack) is not None and actions is not None:
-            _paint_row(self.table, row, _in_pack_row_background(self.table), actions)
+        if entry is not None and _pinned_from_entry(entry, self._pack) is not None:
+            _paint_row(self.table, row, _in_pack_row_background(self.table))
 
     def _row_for_key(self, key: str) -> int:
         if not key:
@@ -391,21 +406,20 @@ def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> Ca
     return None
 
 
-def _clear_row_paint(table: QTableWidget, row: int, actions: QWidget | None) -> None:
+def _clear_row_paint(table: QTableWidget, row: int) -> None:
     for column in range(table.columnCount()):
         item = table.item(row, column)
         if item is not None:
             item.setData(Qt.ItemDataRole.BackgroundRole, None)
             item.setData(Qt.ItemDataRole.ForegroundRole, None)
-    if actions is not None:
-        actions.setAutoFillBackground(False)
+        if cell := table.cellWidget(row, column):
+            cell.setAutoFillBackground(False)
 
 
 def _paint_row(
     table: QTableWidget,
     row: int,
     color: QColor,
-    actions: QWidget,
     text: QColor | None = None,
 ) -> None:
     brush = QBrush(color)
@@ -416,7 +430,8 @@ def _paint_row(
             item.setBackground(brush)
             if text_brush is not None:
                 item.setForeground(text_brush)
-    actions.setAutoFillBackground(True)
-    palette = actions.palette()
-    palette.setColor(QPalette.ColorRole.Window, color)
-    actions.setPalette(palette)
+        if cell := table.cellWidget(row, column):
+            cell.setAutoFillBackground(True)
+            palette = cell.palette()
+            palette.setColor(QPalette.ColorRole.Window, color)
+            cell.setPalette(palette)

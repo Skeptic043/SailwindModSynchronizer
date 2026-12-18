@@ -395,14 +395,15 @@ def test_filter_rebuild_restores_available_and_unavailable_buttons(window, manag
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
         for row in range(window.catalog_view.table.rowCount()):
-            assert all(not button.isEnabled() for button in window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton))
+            for col in (5, 6):
+                assert not window.catalog_view.table.cellWidget(row, col).findChild(QPushButton).isEnabled()
     finally:
         release.set()
         wait_for_changes(app, window)
     for row in range(window.catalog_view.table.rowCount()):
-        buttons = window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton)
-        assert buttons[0].isEnabled()
-        assert buttons[1].isEnabled() == (window.catalog_view.table.item(row, 2).text() == "example.test")
+        table = window.catalog_view.table
+        assert table.cellWidget(row, 6).findChild(QPushButton).isEnabled()
+        assert table.cellWidget(row, 5).findChild(QPushButton).isEnabled() == (table.item(row, 2).text() == "example.test")
 
 
 def test_success_subtitle_expires_and_next_progress_cancels_old_timeout(window):
@@ -1366,6 +1367,23 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
         next(action for action in menu.actions() if action.text() == label).trigger()
         app.processEvents()
 
+    def update_enabled():
+        buttons = view.table.cellWidget(0, 5).findChildren(QPushButton)
+        button = next(b for b in buttons if b.text() == "Update")
+        menu = view._menu_for_guid(guid)
+        action = next(a for a in menu.actions() if a.text() == "Update")
+        assert button.isEnabled() == action.isEnabled()
+        return button.isEnabled()
+
+    choose("Skip version 1.0.0")
+    assert not update_enabled()
+    downloads = []
+    view.download_requested.disconnect()
+    view.download_requested.connect(downloads.append)
+    choose("Download pinned version")
+    assert downloads == [guid]
+    choose("Stop skipping 1.0.0")
+    assert update_enabled()
     choose("Skip version 1.0.0")
     assert not view.updatable_guids()
     assert not manager.updatable_guids(manager.packs.get(pack_id))
@@ -1376,19 +1394,12 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
     manager.catalog[0].latest_raw = "1.1.0"
     window._reload_views()
     assert view.updatable_guids() == [guid]
+    assert update_enabled()
     choose("Pause updates")
     manager.catalog[0].latest_raw = "1.2.0"
     window._reload_views()
     assert not view.updatable_guids()
     assert not manager.updatable_guids(manager.packs.get(pack_id))
-
-    def update_enabled():
-        buttons = view.table.cellWidget(0, 5).findChildren(QPushButton)
-        button = next(b for b in buttons if b.text() == "Update")
-        menu = view._menu_for_guid(guid)
-        action = next(a for a in menu.actions() if a.text() == "Update")
-        assert button.isEnabled() == action.isEnabled()
-        return button.isEnabled()
 
     assert not update_enabled()
     choose("Resume updates")

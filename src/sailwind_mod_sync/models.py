@@ -192,6 +192,8 @@ class CatalogEntry:
     """True when no catalog names this mod and ``name`` comes from its plugin, repository or GUID."""
     prerelease_raw: str = ""
     """A GitHub prerelease newer than ``latest_raw``, as found by an update scan, or "" when there is none."""
+    published_at: str = ""
+    """Publication time of latest_raw, when supplied by the release host."""
 
     @property
     def guid_label(self) -> str:
@@ -400,3 +402,4 @@ class RemoteRelease:
     html_url: str = ""
     body: str = ""
     prerelease: bool = False
+    published_at: str = ""

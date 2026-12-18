@@ -54,8 +54,9 @@ class _Row:
     def main_action(self) -> tuple[str, str, bool]:
         """Label, tooltip and availability shared by the button and context menu."""
         if self.target:
-            if self.pin.updates_paused:
-                return "Update", "Resume updates to update this mod", False
+            if not self.can_update:
+                tip = "Resume updates" if self.pin.updates_paused else f"Stop skipping {self.target}"
+                return "Update", f"{tip} to update this mod", False
             return "Update", "Download the newest version from the mod's source and use it in this pack", True
         if self.missing and self.repo:
             return "Download", "This version is not downloaded yet. Download it now, or it downloads when you play the pack.", True
@@ -119,12 +120,11 @@ class PackView(QWidget):
         self._progress_timer.setSingleShot(True)
         self._progress_timer.setInterval(3000)
         self._progress_timer.timeout.connect(self._reset_operation_progress)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "Actions", "Last changed"])
-        enable_column_resize(self.table, [48, 180, 220, 140, 110, 220, 155])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "Actions"])
+        enable_column_resize(self.table, [48, 180, 220, 140, 110, 220])
         enable_column_sort(self.table, default_column=1)
-        self.columns = ColumnLayout(self.table, locked={0, 1, 5})
-        self.table.setColumnHidden(6, True)
+        self.columns = ColumnLayout(self.table, locked={0, 1, 5}, previous_count=7)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -279,9 +279,6 @@ class PackView(QWidget):
                 name_item.setToolTip(f"{history}\n{repo}" if repo else history)
                 self.table.item(index, 3).setToolTip(history)
                 version_combo.setToolTip(f"{history}\n{version_combo.toolTip()}")
-                changed = sortable_item(updated or added or "—", pinned.updated_at or pinned.added_at)
-                changed.setToolTip(history)
-                self.table.setItem(index, 6, changed)
                 self._enable_row_context_menu(version_combo, guid)
                 self.table.setCellWidget(index, 3, version_combo)
                 is_missing = guid in missing
@@ -618,6 +615,11 @@ class PackView(QWidget):
         main_action.setToolTip(tip)
         main_action.setEnabled(editable and enabled)
         main_action.triggered.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
+
+        if state.missing and state.repo and state.target and not state.can_update:
+            download = menu.addAction("Download pinned version")
+            download.setEnabled(editable and not self._actions_blocked)
+            download.triggered.connect(lambda: self.download_requested.emit(guid))
 
         def preference(label: str, skip: str = "", pause: bool = False) -> None:
             action = menu.addAction(label)
