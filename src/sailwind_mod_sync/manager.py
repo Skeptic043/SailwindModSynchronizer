@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
 
@@ -1724,6 +1724,13 @@ class Manager:
                 pinned.plugin_folders = [
                     *artifact_folders, *(name for name in kept_only if name.casefold() not in shipped),
                 ]
+            if previous is None:
+                pinned.added_at = datetime.now(timezone.utc).isoformat()
+            else:
+                pinned.added_at = previous.added_at
+                pinned.updated_at = previous.updated_at
+                if previous.version != pinned.version:
+                    pinned.updated_at = datetime.now(timezone.utc).isoformat()
             pack.mods = [mod for mod in pack.mods if mod.guid != pinned.guid] + [pinned]
             pack.mods.sort(key=lambda mod: mod.guid.lower())
             planned_manifest = (json.dumps(pack.to_dict(), indent=2) + "\n").encode("utf-8")
@@ -2310,6 +2317,7 @@ class Manager:
                     enabled=True,
                     plugin_folders=folders,
                     version_raw=plugin.version_raw,
+                    added_at=datetime.now(timezone.utc).isoformat(),
                 ),
             )
         self.prepare_pack(pack.id, progress=progress)

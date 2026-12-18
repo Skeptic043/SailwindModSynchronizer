@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPalette
@@ -229,7 +230,6 @@ class PackView(QWidget):
                 name_item = sortable_item(name)
                 if repo and source_counts.get(guid, 0) > 1:
                     name_item.setText(f"{name} · {repo_short_name(repo)}")
-                name_item.setToolTip(repo)
                 self.table.setItem(index, 1, name_item)
                 self.table.setItem(index, 2, sortable_item(pinned.guid))
                 self.table.setItem(index, 3, sortable_item(pinned.version_raw or pinned.version, version_sort_key(pinned.version)))
@@ -242,6 +242,14 @@ class PackView(QWidget):
                     has_repo=bool(repo),
                     missing=guid in missing,
                 )
+                added = _local_date(pinned.added_at)
+                updated = _local_date(pinned.updated_at)
+                history = f"Added to pack: {added or 'Not recorded'}"
+                if updated:
+                    history += f"\nLast version change: {updated}"
+                name_item.setToolTip(f"{history}\n{repo}" if repo else history)
+                self.table.item(index, 3).setToolTip(history)
+                version_combo.setToolTip(f"{history}\n{version_combo.toolTip()}")
                 self._enable_row_context_menu(version_combo, guid)
                 self.table.setCellWidget(index, 3, version_combo)
                 is_missing = guid in missing
@@ -592,3 +600,12 @@ def _main_action(repo: str, missing: bool, can_update: bool) -> tuple[str, str]:
     if missing:
         return "Import", "No repository is known for this mod. Import its .dll or .zip, or add a repository."
     return "Update", "This mod is on the newest version its source has"
+
+
+def _local_date(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(value).astimezone().strftime("%Y/%m/%d, %H:%M")
+    except (ValueError, OSError, OverflowError):
+        return ""

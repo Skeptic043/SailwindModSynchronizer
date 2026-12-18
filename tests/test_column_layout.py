@@ -169,3 +169,22 @@ def test_damaged_saved_columns_fall_back_safely(tmp_path: Path) -> None:
     finally:
         view.deleteLater()
     app.processEvents()
+
+
+def test_pack_history_on_name_and_version():
+    from datetime import datetime
+
+    app = _app()
+    view = PackView()
+    pack = _pack({"apple": True})
+    view.set_pack(pack, _catalog())
+    assert "not recorded" in view.table.item(0, 1).toolTip().lower()
+    pack.mods[0].added_at = "2026-07-10T12:00:00+00:00"
+    pack.mods[0].updated_at = "2027-01-10T12:00:00+00:00"
+    expected_added = datetime.fromisoformat(pack.mods[0].added_at).astimezone().strftime("%Y/%m/%d, %H:%M")
+    expected_updated = datetime.fromisoformat(pack.mods[0].updated_at).astimezone().strftime("%Y/%m/%d, %H:%M")
+    view.set_pack(pack, _catalog())
+    for cell in (view.table.item(0, 1), view.table.item(0, 3), view.table.cellWidget(0, 3)):
+        assert expected_added in cell.toolTip() and expected_updated in cell.toolTip()
+    assert "github.com" in view.table.item(0, 1).toolTip()
+    app.processEvents()

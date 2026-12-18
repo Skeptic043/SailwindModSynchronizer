@@ -2218,3 +2218,26 @@ def test_multiple_generic_folders_select_by_dll_name(tmp_path):
         dest = tmp_path / name
         assert normalize_plugin_archive(archive, dest, keep_folders=[name]) == [name]
         assert (dest / name / f"{name}.dll").is_file()
+
+
+def test_pack_dates_follow_version_changes_only(manager, tmp_path):
+    from plugin_metadata_fixture import managed_dll
+
+    pack = manager.packs.create("History")
+    dll = tmp_path / "Dates.dll"
+
+    def install(version):
+        dll.write_bytes(managed_dll((("example.dates", "Dates", version),)))
+        manager.import_local_mod(dll, pack.id)
+        return manager.packs.get(pack.id).find_mod("example.dates")
+
+    first = install("1.0.0")
+    assert first.added_at and not first.updated_at
+    second = install("2.0.0")
+    assert second.added_at == first.added_at and second.updated_at
+    assert install("2.0.0").updated_at == second.updated_at
+    manager.set_mod_enabled(pack.id, first.guid, False)
+    assert manager.packs.get(pack.id).find_mod(first.guid).updated_at == second.updated_at
+    older = install("1.0.0")
+    assert older.added_at == first.added_at and older.updated_at > second.updated_at
+    assert not PinnedMod.from_dict({"guid": "legacy", "version": "1.0"}).added_at

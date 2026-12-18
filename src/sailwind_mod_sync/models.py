@@ -208,6 +208,8 @@ class PinnedMod:
     enabled: bool = True
     plugin_folders: list[str] = field(default_factory=list)
     version_raw: str = ""
+    added_at: str = ""
+    updated_at: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -217,6 +219,8 @@ class PinnedMod:
             "enabled": self.enabled,
             "plugin_folders": list(self.plugin_folders),
             "version_raw": self.version_raw,
+            "added_at": self.added_at,
+            "updated_at": self.updated_at,
         }
 
     @classmethod
@@ -233,6 +237,8 @@ class PinnedMod:
             enabled=bool(data.get("enabled", True)),
             plugin_folders=[str(item) for item in folders],
             version_raw=version_raw,
+            added_at=str(data.get("added_at") or ""),
+            updated_at=str(data.get("updated_at") or ""),
         )
 
 
