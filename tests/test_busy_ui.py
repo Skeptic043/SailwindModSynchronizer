@@ -1884,14 +1884,14 @@ def test_installed_tint_stands_out_on_light_and_dark_palettes():
     app = QApplication.instance() or QApplication([])
     view = CatalogView()
     pack = ModPack(id="p", name="Pack", mods=[PinnedMod("example.mod", "1.0")])
-    for base, text in [(255, 0), (24, 230), (0, 255)]:
+    for base, text in [(255, 0), (45, 255), (24, 230), (0, 255)]:
         palette = view.table.palette()
         palette.setColor(QPalette.ColorRole.Base, QColor(base, base, base))
         palette.setColor(QPalette.ColorRole.Text, QColor(text, text, text))
         view.table.setPalette(palette)
         view.set_data([_catalog_entry("example.mod")], pack)
         tint = view.table.item(0, 0).background().color().lightness()
-        assert abs(tint - base) >= 30
+        assert 22 <= abs(tint - base) <= 46
         assert abs(tint - text) >= 140
     view.deleteLater()
     app.processEvents()

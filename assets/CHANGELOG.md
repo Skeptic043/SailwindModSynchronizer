@@ -1,5 +1,10 @@
 # Change Log
 
+## 0.11.1rc4 (Private test build)
+
+- Last updated now shows dates as YYYY/MM/DD. Click the heading to sort by release date.
+- The catalog uses a softer tint for mods in your pack.
+
 ## 0.11.1rc3 (Private test build)
 
 - Hover over a mod name or installed version in your pack to see its history. The Last changed column has been removed.

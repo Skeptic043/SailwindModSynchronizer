@@ -150,10 +150,10 @@ class CatalogView(QWidget):
                     self.table.setItem(index, STATUS_COLUMN, sortable_item(status))
                     published = parse_utc(entry.published_at)
                     local = published.astimezone() if published else None
-                    date = sortable_item(local.strftime("%d %b %Y") if local else "—",
+                    date = sortable_item(local.strftime("%Y/%m/%d") if local else "—",
                                          published.timestamp() if published else float("-inf"))
                     date.setToolTip(
-                        f"{entry.latest_raw} published {local:%d %b %Y, %H:%M}" if local
+                        f"{entry.latest_raw} published {local:%Y/%m/%d, %H:%M}" if local
                         else "Release date unavailable. Try Tools → Check for mod updates."
                     )
                     self.table.setItem(index, DATE_COLUMN, date)
@@ -391,7 +391,7 @@ def _in_pack_row_background(widget: QWidget) -> QColor:
     accent = palette.color(QPalette.ColorRole.Highlight)
     # Blend towards text as well as the theme accent so even black and white bases change.
     channels = zip(base.getRgb()[:3], text.getRgb()[:3], accent.getRgb()[:3])
-    return QColor(*((7 * bg + 2 * fg + highlight) // 10 for bg, fg, highlight in channels))
+    return QColor(*((41 * bg + 6 * fg + 3 * highlight) // 50 for bg, fg, highlight in channels))
 
 
 def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> CatalogEntry | None:

@@ -229,17 +229,19 @@ def test_catalog_repository_toggle_and_dates_survive_sort_and_restart():
     view.columns.restore_state(*first.columns.save_state())
     assert view.table.isColumnHidden(6) and not view.table.isColumnHidden(5)
     entries = _catalog()[:3]
-    entries[0].published_at = "2025-09-10T12:00:00Z"
+    entries[0].published_at = "2025-09-29T12:00:00Z"
     entries[1].published_at = "2026-01-10T12:00:00Z"
     view.set_data(entries, _pack({}))
     h = view.table.horizontalHeader()
     h.setSortIndicator(7, Qt.SortOrder.AscendingOrder)
     dates = [view.table.item(row, 7).text() for row in range(3)]
-    assert dates == ["—", "10 Sep 2025", "10 Jan 2026"]
+    assert dates == ["—", "2025/09/29", "2026/01/10"]
     clicked = []
     view.install_requested.connect(lambda guid, repo: clicked.append(guid))
     view.table.cellWidget(2, 5).findChild(QPushButton).click()
     assert clicked == [entries[1].primary_guid]
     view.columns.set_column_shown(6, True)
     assert "GitHub" in view.table.cellWidget(2, 6).findChild(QPushButton).text()
+    h.setSortIndicator(7, Qt.SortOrder.DescendingOrder)
+    assert [view.table.item(row, 7).text() for row in range(3)] == dates[::-1]
     app.processEvents()
