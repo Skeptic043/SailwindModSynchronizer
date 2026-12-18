@@ -167,6 +167,7 @@ class Manager:
         http: HttpClient | None = None,
     ) -> None:
         self.paths = paths or AppPaths()
+        self.confirm_deferred: Callable[[str, str, str], bool] | None = None
         self.paths.ensure()
         self._setup_logging()
         self.config = config or load_config(self.paths)
@@ -1013,6 +1014,8 @@ class Manager:
         bundled = self.library.read_mod_meta(PLAYER_MODEL_GUID, key)
         if bundled is not None and (current is None or is_newer(bundled.version, current.version)):
             added = current is None
+            if current is not None:
+                self._confirm_dependency_update(pack, current, bundled.version)
             current = self.add_library_mod_to_pack(
                 pack_id, PLAYER_MODEL_GUID, key, progress=progress, resolve_conflicts=resolve_conflicts,
                 resolve_unowned_folders=resolve_unowned_folders,
@@ -1157,6 +1160,15 @@ class Manager:
 
         Downloads go dependencies first, and the mods they need are added too.
         """
+        if add and plan.update:
+            pack = self.packs.get(pack_id)
+            for guid in plan.update:
+                pin = pack.find_mod(guid)
+                if pin is not None:
+                    entry = find_entry(self.catalog, guid, pin.repo)
+                    target = update_target(entry, pin.version, prereleases=self.config.prerelease_updates)
+                    if target:
+                        self._confirm_dependency_update(pack, pin, target)
         for guid in plan.enable:
             self._set_bulk_mod_enabled(pack_id, guid, True, resolve_conflicts)
         if not add:
@@ -1188,6 +1200,8 @@ class Manager:
             pinned = pack.find_mod(guid)
             if pinned is None or not _takes_repo(pack, pinned, pack_id):
                 continue
+            if not same_repo(pinned.repo, page):
+                pinned.skipped_version = ""
             pinned.repo = page
             self.packs.save(pack)
         for entry in self.library.list_mods():
@@ -1273,6 +1287,8 @@ class Manager:
             if pinned is None:
                 continue
             takes_repo = _takes_repo(pack, pinned, pack_id)
+            if takes_repo and not same_repo(pinned.repo, page):
+                pinned.skipped_version = ""
             if new_guid == guid:
                 if takes_repo:
                     pinned.repo = page
@@ -1289,6 +1305,8 @@ class Manager:
                 remaining = [mod for mod in remaining if mod.guid != new_guid]
                 existing.version = pinned.version
                 existing.version_raw = pinned.version_raw or existing.version_raw
+                if takes_repo and not same_repo(existing.repo, page):
+                    existing.skipped_version = ""
                 existing.repo = page if takes_repo else existing.repo or pinned.repo
                 existing.enabled = pinned.enabled
                 existing.plugin_folders = list(pinned.plugin_folders or existing.plugin_folders)
@@ -1486,6 +1504,22 @@ class Manager:
             raise error
         return matched
 
+    def set_update_preference(self, pack_id: str, guid: str, skipped: str, paused: bool) -> None:
+        self.packs.check_recovery(pack_id)
+        pack = self.packs.get(pack_id)
+        pin = pack.find_mod(guid)
+        if pin is None:
+            raise ValueError(f"{guid} is no longer in this pack")
+        pin.skipped_version = "" if paused else skipped
+        pin.updates_paused = paused
+        self.packs.save(pack)
+
+    def _confirm_dependency_update(self, pack: ModPack, pin: PinnedMod, target: str) -> None:
+        if pin.deferral(target) and not (
+            self.confirm_deferred and self.confirm_deferred(pack.name, pin.guid, target)
+        ):
+            raise ChangeCancelled(f"Kept the deferred version of {pin.guid} in {pack.name}")
+
     def update_mod(
         self, pack_id: str, guid: str, progress: ProgressFn | None = None,
         *, resolve_conflicts: ConflictResolver | None = None,
@@ -1527,10 +1561,17 @@ class Manager:
         updated: list[PinnedMod] = []
         failures: list[str] = []
         for index, guid in enumerate(guids, start=1):
-            if progress:
-                progress(f"Updating {guid} ({index}/{len(guids)})…")
             try:
+                pin = self.packs.get(pack_id).find_mod(guid)
+                if pin and (pin.updates_paused or pin.skipped_version) and not pin.offered_update(
+                    find_entry(self.catalog, guid, pin.repo), prereleases=self.config.prerelease_updates,
+                ):
+                    continue
+                if progress:
+                    progress(f"Updating {guid} ({index}/{len(guids)})…")
                 updated.append(self.update_mod(pack_id, guid, progress=progress, resolve_conflicts=resolve_conflicts))
+            except ChangeCancelled as exc:
+                log.info("Did not update %s in pack %s: %s", guid, pack_id, exc)
             except Exception as exc:
                 log.warning("Could not update %s in pack %s: %s", guid, pack_id, exc)
                 failures.append(f"{guid}: {str(exc).strip() or type(exc).__name__}")
@@ -1541,7 +1582,7 @@ class Manager:
         prereleases = self.config.prerelease_updates
         return [
             pinned.guid for pinned in pack.mods
-            if update_target(find_entry(self.catalog, pinned.guid, pinned.repo), pinned.version, prereleases=prereleases)
+            if pinned.offered_update(find_entry(self.catalog, pinned.guid, pinned.repo), prereleases=prereleases)
         ]
 
     def set_mod_enabled(
@@ -1635,6 +1676,13 @@ class Manager:
         self.packs.check_recovery(pack_id)
         pack = self.packs.get(pack_id)
         previous = pack.find_mod(pinned.guid)
+        if previous:
+            pinned.updates_paused = previous.updates_paused
+            skipped = previous.skipped_version
+            source_changed = previous.repo != pinned.repo and not same_repo(previous.repo, pinned.repo)
+            if skipped and (source_changed or version_key(pinned.version) >= version_key(skipped)):
+                skipped = ""
+            pinned.skipped_version = skipped
         if install or require_artifact or cache_target is not None:
             self._check_artifact_recovery(cache_target if cache_target is not None else extracted.parent)
         artifact_folders = (

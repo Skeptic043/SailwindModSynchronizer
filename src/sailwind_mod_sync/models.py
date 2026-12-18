@@ -210,6 +210,19 @@ class PinnedMod:
     version_raw: str = ""
     added_at: str = ""
     updated_at: str = ""
+    skipped_version: str = ""
+    updates_paused: bool = False
+
+    def deferral(self, target: str) -> str:
+        if self.updates_paused:
+            return "Paused"
+        if target and self.skipped_version and version_key(target) == version_key(self.skipped_version):
+            return "Skipped"
+        return ""
+
+    def offered_update(self, entry: CatalogEntry | None, *, prereleases: bool) -> str:
+        target = update_target(entry, self.version, prereleases=prereleases)
+        return "" if self.deferral(target) else target
 
     def to_dict(self) -> dict:
         return {
@@ -217,6 +230,8 @@ class PinnedMod:
             "version": self.version,
             "repo": self.repo,
             "enabled": self.enabled,
+            "skipped_version": self.skipped_version,
+            "updates_paused": self.updates_paused,
             "plugin_folders": list(self.plugin_folders),
             "version_raw": self.version_raw,
             "added_at": self.added_at,
@@ -235,6 +250,8 @@ class PinnedMod:
             version=stored_version(version, version_raw),
             repo=str(data.get("repo") or ""),
             enabled=bool(data.get("enabled", True)),
+            skipped_version=str(data.get("skipped_version") or ""),
+            updates_paused=data.get("updates_paused") is True,
             plugin_folders=[str(item) for item in folders],
             version_raw=version_raw,
             added_at=str(data.get("added_at") or ""),

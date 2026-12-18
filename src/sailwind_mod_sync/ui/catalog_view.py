@@ -310,7 +310,7 @@ def catalog_pack_button(entry: CatalogEntry, pack: ModPack | None, *, prerelease
             f"The pack has this mod from {repo_short_name(pinned.repo)}. "
             f"Choose a version from {repo_short_name(entry.repo)} to use instead.",
         )
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    if pinned.offered_update(entry, prereleases=prereleases):
         return (
             "Update",
             "A newer version is available. Choose a version to download and pin on the pack.",
@@ -350,7 +350,10 @@ def _catalog_status(entry: CatalogEntry, pack: ModPack | None, *, prereleases: b
         return "Custom" if entry.custom else "Available"
     if not _pinned_from_source(entry, pinned):
         return "Other source in pack"
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    target = update_target(entry, pinned.version, prereleases=prereleases)
+    if status := pinned.deferral(target):
+        return f"{status} · {pinned.version}"
+    if target:
         return "Update"
     return f"Installed {pinned.version}"
 

@@ -1715,22 +1715,29 @@ def test_update_mods_continues_past_failures(paths: AppPaths, monkeypatch) -> No
     manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
     pack = manager.packs.create("Crew")
 
+    from sailwind_mod_sync.manager import ChangeCancelled
+
     def fake_update(pack_id, guid, progress=None, **kwargs):
         if guid == "com.example.broken":
             raise RuntimeError("No GitHub release")
+        if guid == "com.example.declined":
+            raise ChangeCancelled("Kept the deferred version")
         return PinnedMod(guid=guid, version="2.0.0")
 
     monkeypatch.setattr(manager, "update_mod", fake_update)
     messages: list[str] = []
     try:
         updated, failures = manager.update_mods(
-            pack.id, ["com.example.broken", "com.example.mod"], progress=messages.append
+            pack.id, ["com.example.broken", "com.example.declined", "com.example.mod"], progress=messages.append
         )
     finally:
         manager.close()
     assert [pin.guid for pin in updated] == ["com.example.mod"]
+    # Declining a deferred dependency's update is the player's choice, not a failure.
     assert failures == ["com.example.broken: No GitHub release"]
-    assert messages == ["Updating com.example.broken (1/2)…", "Updating com.example.mod (2/2)…"]
+    assert messages == [
+        "Updating com.example.broken (1/3)…", "Updating com.example.declined (2/3)…", "Updating com.example.mod (3/3)…",
+    ]
 
 
 def test_clear_cache_deletes_downloadable_data_and_keeps_user_data(paths: AppPaths, tmp_path: Path) -> None:
@@ -2241,3 +2248,38 @@ def test_pack_dates_follow_version_changes_only(manager, tmp_path):
     older = install("1.0.0")
     assert older.added_at == first.added_at and older.updated_at > second.updated_at
     assert not PinnedMod.from_dict({"guid": "legacy", "version": "1.0"}).added_at
+
+
+def test_paused_model_requires_consent_for_bundled_upgrade(paths, tmp_path):
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    manager = _coop_manager(paths, tmp_path, model_versions=("0.1.7",))
+    pack = manager.packs.create("Co-op")
+    manager.add_library_mod_to_pack(pack.id, PLAYER_MODEL_GUID, "0.1.7")
+    manager.set_update_preference(pack.id, PLAYER_MODEL_GUID, "", True)
+    with pytest.raises(ChangeCancelled):
+        manager.set_pack_mod_version(pack.id, COOP_GUID, "0.6.0", "v0.6.0")
+    assert manager.packs.get(pack.id).find_mod(PLAYER_MODEL_GUID).version == "0.1.7"
+    manager.confirm_deferred = lambda name, guid, target: guid == PLAYER_MODEL_GUID and target == "0.2.0"
+    manager.set_pack_mod_version(pack.id, COOP_GUID, "0.6.0", "v0.6.0")
+    model = manager.packs.get(pack.id).find_mod(PLAYER_MODEL_GUID)
+    assert model.version == "0.2.0" and model.updates_paused
+    manager.close()
+
+
+def test_skipped_dependency_needs_consent_before_enable(manager, monkeypatch):
+    from sailwind_mod_sync.manager import ChangeCancelled
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan
+
+    guid = "example.test"
+    pack = manager.packs.create("Skipped")
+    manager.packs.upsert_mod(pack.id, PinnedMod(guid, "0.9.0", enabled=False))
+    manager.set_update_preference(pack.id, guid, "v1.0.0", False)
+    plan = DependencyPlan("example.other", enable=[guid], update=[guid])
+    with pytest.raises(ChangeCancelled):
+        manager.apply_dependency_plan(pack.id, plan)
+    assert not manager.packs.get(pack.id).find_mod(guid).enabled
+    calls = []
+    monkeypatch.setattr(manager, "install_mod", lambda *args, **kwargs: calls.append(args))
+    manager.update_mod(pack.id, guid)
+    assert calls == [(pack.id, guid)]

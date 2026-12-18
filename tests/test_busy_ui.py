@@ -1264,7 +1264,7 @@ def test_pack_view_context_menu_moves_github_off_row(monkeypatch) -> None:
         menu = view._menu_for_guid("com.example.mod")
         assert menu is not None
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Remove"]
+        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Skip version v1.2.0", "Pause updates", "Remove"]
         github = next(action for action in menu.actions() if action.text() == "Open GitHub in Browser")
         update = next(action for action in menu.actions() if action.text() == "Update")
         assert update.isEnabled()
@@ -1895,3 +1895,27 @@ def test_installed_tint_stands_out_on_light_and_dark_palettes():
         assert abs(tint - text) >= 140
     view.deleteLater()
     app.processEvents()
+
+
+def test_cancelling_deferred_update_on_cached_pin_shows_no_warning(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    _app, win = window
+    pack = win.manager.packs.create("Cached")
+    win.manager.packs.upsert_mod(pack.id, PinnedMod("example.mod", "1.0.0"))
+    win._reload_packs(select_id=pack.id)
+    assert win.current_pack_id() == pack.id
+    warnings = []
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
+    monkeypatch.setattr(win.manager.library, "has_mod", lambda guid, key: guid == "example.mod" and key == "2.0.0")
+
+    def cancel(*args, **kwargs):
+        calls.append(args[:3])
+        raise ChangeCancelled("Kept deferred version")
+
+    monkeypatch.setattr(win.manager, "set_pack_mod_version", cancel)
+    win._set_pack_mod_version("example.mod", "2.0.0", "v2.0.0")
+    assert calls == [(pack.id, "example.mod", "2.0.0")]
+    assert warnings == []
