@@ -190,7 +190,20 @@ class ColumnLayout(QObject):
         if isinstance(header_state, (QByteArray, bytes, bytearray)):
             # The saved sort is applied once below, not again for the restored indicator.
             blocked = header.blockSignals(True)
-            header.restoreState(header_state)
+            # Qt can accept an older layout and put the appended section at position -1.
+            # Grow a matching model first, preserving the user's widths and hidden columns.
+            last = self._table.columnCount() - 1
+            legacy = QTableWidget(0, last)
+            old = legacy.horizontalHeader()
+            if old.restoreState(header_state) and old.count() == last and old.saveState() == header_state:
+                legacy.insertColumn(last)
+                old.resizeSection(last, self._default_widths[last])
+                old.setSectionHidden(last, header.isSectionHidden(last))
+                header_state = old.saveState()
+            default = header.saveState()
+            if not header.restoreState(header_state) or header.sectionPosition(last) < 0:
+                header.restoreState(default)
+            header.setSectionsMovable(True)
             for column in self._locked:
                 header.showSection(column)
             header.blockSignals(blocked)

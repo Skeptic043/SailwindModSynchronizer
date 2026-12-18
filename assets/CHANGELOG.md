@@ -1,5 +1,11 @@
 # Change Log
 
+## 0.11.1rc2 (Private test build)
+
+- Last changed no longer covers the other headings when you open a pack with an older column layout. You can drag it like the other headings. Update and Remove now sit under Actions.
+- Pausing updates disables Update until you resume.
+- Hover over a mod name or installed version to see its dates. Mods added before tracking began show “Not recorded” for the date added.
+
 ## 0.11.1rc1 (Private test build)
 
 - Right-click a mod in your pack to skip one version or pause updates until you resume them. Update all respects your choice in each pack.

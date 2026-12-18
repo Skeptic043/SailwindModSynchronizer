@@ -1381,5 +1381,16 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
     window._reload_views()
     assert not view.updatable_guids()
     assert not manager.updatable_guids(manager.packs.get(pack_id))
+
+    def update_enabled():
+        buttons = view.table.cellWidget(0, 5).findChildren(QPushButton)
+        button = next(b for b in buttons if b.text() == "Update")
+        menu = view._menu_for_guid(guid)
+        action = next(a for a in menu.actions() if a.text() == "Update")
+        assert button.isEnabled() == action.isEnabled()
+        return button.isEnabled()
+
+    assert not update_enabled()
     choose("Resume updates")
+    assert update_enabled()
     assert view.updatable_guids() == [guid]

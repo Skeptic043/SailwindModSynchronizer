@@ -89,7 +89,7 @@ def test_column_menu_never_hides_mod_on_or_row_buttons() -> None:
     app = _app()
     pack_view, catalog_view = PackView(), CatalogView()
     try:
-        for view, locked in ((pack_view, {"On", "Mod"}), (catalog_view, {"Name"})):
+        for view, locked in ((pack_view, {"On", "Mod", "Actions"}), (catalog_view, {"Name"})):
             menu = view.columns.fill_menu(QMenu())
             toggles = {action.text(): action for action in menu.actions() if action.isCheckable()}
             assert "" not in toggles
@@ -173,4 +173,52 @@ def test_damaged_saved_columns_fall_back_safely(tmp_path: Path) -> None:
         assert [name for _on, name in _rows(view)] == sorted(name.title() for name in NAMES)
     finally:
         view.deleteLater()
+    app.processEvents()
+
+
+def test_old_pack_layout_keeps_visible_headers_and_movable_last_changed():
+    from PySide6.QtWidgets import QTableWidget
+
+    app = _app()
+    old = QTableWidget(0, 6)
+    header = old.horizontalHeader()
+    header.setSectionsMovable(True)
+    header.hideSection(2)
+    header.resizeSection(1, 231)
+    header.moveSection(4, 1)
+    view = PackView()
+    view.columns.restore_state(header.saveState(), None)
+    h = view.table.horizontalHeader()
+    assert h.isSectionHidden(6)
+    assert h.isSectionHidden(2) and h.sectionSize(1) == 231 and h.logicalIndex(1) == 4
+    assert view.table.horizontalHeaderItem(5).text() == "Actions"
+    view.columns.set_column_shown(6, True)
+    assert h.sectionsMovable()
+    h.moveSection(h.visualIndex(6), 1)
+    again = PackView()
+    again.columns.restore_state(*view.columns.save_state())
+    restored = again.table.horizontalHeader()
+    assert restored.logicalIndex(1) == 6
+    position = 0
+    for i in range(7):
+        logical = restored.logicalIndex(i)
+        if not restored.isSectionHidden(logical):
+            assert restored.sectionPosition(logical) == position
+            position += restored.sectionSize(logical)
+    assert position == restored.length()
+    app.processEvents()
+
+
+def test_pack_history_on_name_and_version():
+    app = _app()
+    view = PackView()
+    pack = _pack({"apple": True})
+    view.set_pack(pack, _catalog())
+    assert "not recorded" in view.table.item(0, 1).toolTip().lower()
+    pack.mods[0].added_at = "2026-07-10T12:00:00+00:00"
+    pack.mods[0].updated_at = "2027-01-10T12:00:00+00:00"
+    view.set_pack(pack, _catalog())
+    for cell in (view.table.item(0, 1), view.table.item(0, 3), view.table.cellWidget(0, 3), view.table.item(0, 6)):
+        assert "2026" in cell.toolTip() and "2027" in cell.toolTip()
+    assert "github.com" in view.table.item(0, 1).toolTip()
     app.processEvents()

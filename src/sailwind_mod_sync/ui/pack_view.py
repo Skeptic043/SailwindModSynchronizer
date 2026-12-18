@@ -51,6 +51,18 @@ class _Row:
     in_catalog: bool
     pin: PinnedMod
 
+    def main_action(self) -> tuple[str, str, bool]:
+        """Label, tooltip and availability shared by the button and context menu."""
+        if self.target:
+            if self.pin.updates_paused:
+                return "Update", "Resume updates to update this mod", False
+            return "Update", "Download the newest version from the mod's source and use it in this pack", True
+        if self.missing and self.repo:
+            return "Download", "This version is not downloaded yet. Download it now, or it downloads when you play the pack.", True
+        if self.missing:
+            return "Import", "No repository is known for this mod. Import its .dll or .zip, or add a repository.", True
+        return "Update", "This mod is on the newest version its source has", False
+
     @property
     def can_update(self) -> bool:
         return bool(self.target and not self.pin.deferral(self.target))
@@ -108,7 +120,7 @@ class PackView(QWidget):
         self._progress_timer.setInterval(3000)
         self._progress_timer.timeout.connect(self._reset_operation_progress)
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "", "Last changed"])
+        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "Actions", "Last changed"])
         enable_column_resize(self.table, [48, 180, 220, 140, 110, 220, 155])
         enable_column_sort(self.table, default_column=1)
         self.columns = ColumnLayout(self.table, locked={0, 1, 5})
@@ -247,7 +259,6 @@ class PackView(QWidget):
                 name_item = sortable_item(name)
                 if repo and source_counts.get(guid, 0) > 1:
                     name_item.setText(f"{name} · {repo_short_name(repo)}")
-                name_item.setToolTip(repo)
                 self.table.setItem(index, 1, name_item)
                 self.table.setItem(index, 2, sortable_item(pinned.guid))
                 self.table.setItem(index, 3, sortable_item(pinned.version_raw or pinned.version, version_sort_key(pinned.version)))
@@ -262,8 +273,12 @@ class PackView(QWidget):
                 )
                 added = _local_date(pinned.added_at)
                 updated = _local_date(pinned.updated_at)
-                history = f"Added to pack: {added or 'Unknown'}\nLast version change: {updated or 'Unknown'}"
-                version_combo.setToolTip(f"{version_combo.toolTip()}\n{history}")
+                history = f"Added to pack: {added or 'Not recorded'}"
+                if updated:
+                    history += f"\nLast version change: {updated}"
+                name_item.setToolTip(f"{history}\n{repo}" if repo else history)
+                self.table.item(index, 3).setToolTip(history)
+                version_combo.setToolTip(f"{history}\n{version_combo.toolTip()}")
                 changed = sortable_item(updated or added or "—", pinned.updated_at or pinned.added_at)
                 changed.setToolTip(history)
                 self.table.setItem(index, 6, changed)
@@ -287,10 +302,10 @@ class PackView(QWidget):
                 actions = QWidget()
                 actions_layout = QHBoxLayout(actions)
                 actions_layout.setContentsMargins(4, 0, 4, 0)
-                label, tip = _main_action(repo, is_missing, bool(update))
+                label, tip, enabled = self._row_state[guid].main_action()
                 main_button = QPushButton(label)
                 main_button.setToolTip(tip)
-                main_button.setEnabled(label != "Update" or bool(update))
+                main_button.setEnabled(enabled)
                 main_button.clicked.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
                 actions_layout.addWidget(main_button)
                 remove_btn = QPushButton("Remove")
@@ -579,7 +594,7 @@ class PackView(QWidget):
         state = self._row_state.get(guid)
         if state is None:
             return None
-        repo, missing, can_update, in_catalog = state.repo, state.missing, bool(state.target), state.in_catalog
+        repo, in_catalog = state.repo, state.in_catalog
         editable = not self._bulk_busy
         menu = QMenu(self)
         page = repo_page_url(repo)
@@ -598,10 +613,10 @@ class PackView(QWidget):
                 lambda _=False, value=guid: self.show_in_catalog_requested.emit(value)
             )
         menu.addSeparator()
-        label, tip = _main_action(repo, missing, can_update)
+        label, tip, enabled = state.main_action()
         main_action = menu.addAction(label)
         main_action.setToolTip(tip)
-        main_action.setEnabled(editable and (label != "Update" or can_update))
+        main_action.setEnabled(editable and enabled)
         main_action.triggered.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
 
         def preference(label: str, skip: str = "", pause: bool = False) -> None:
@@ -622,17 +637,6 @@ class PackView(QWidget):
         remove.setEnabled(editable)
         remove.triggered.connect(lambda _=False, value=guid: self.remove_requested.emit(value))
         return menu
-
-
-def _main_action(repo: str, missing: bool, can_update: bool) -> tuple[str, str]:
-    """Return the label and tooltip of a pack row's main action: Update, Download or Import."""
-    if can_update:
-        return "Update", "Download the newest version from the mod's source and use it in this pack"
-    if missing and repo:
-        return "Download", "This version is not downloaded yet. Download it now, or it downloads when you play the pack."
-    if missing:
-        return "Import", "No repository is known for this mod. Import its .dll or .zip, or add a repository."
-    return "Update", "This mod is on the newest version its source has"
 
 
 def _local_date(value: str) -> str:
