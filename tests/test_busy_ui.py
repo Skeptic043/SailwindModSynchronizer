@@ -1264,7 +1264,7 @@ def test_pack_view_context_menu_moves_github_off_row(monkeypatch) -> None:
         menu = view._menu_for_guid("com.example.mod")
         assert menu is not None
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Remove"]
+        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Skip version v1.2.0", "Pause updates", "Remove"]
         github = next(action for action in menu.actions() if action.text() == "Open GitHub in Browser")
         update = next(action for action in menu.actions() if action.text() == "Update")
         assert update.isEnabled()
@@ -1876,3 +1876,22 @@ def test_file_conflicts_are_asked_on_the_gui_thread(window, pump_until, monkeypa
     assert results == [set(conflicts)]
     assert window._resolve_file_conflicts(conflicts) == set()
     assert on_gui_thread == [True, True]
+
+
+def test_installed_tint_stands_out_on_light_and_dark_palettes():
+    from PySide6.QtGui import QColor, QPalette
+
+    app = QApplication.instance() or QApplication([])
+    view = CatalogView()
+    pack = ModPack(id="p", name="Pack", mods=[PinnedMod("example.mod", "1.0")])
+    for base, text in [(255, 0), (24, 230), (0, 255)]:
+        palette = view.table.palette()
+        palette.setColor(QPalette.ColorRole.Base, QColor(base, base, base))
+        palette.setColor(QPalette.ColorRole.Text, QColor(text, text, text))
+        view.table.setPalette(palette)
+        view.set_data([_catalog_entry("example.mod")], pack)
+        tint = view.table.item(0, 0).background().color().lightness()
+        assert abs(tint - base) >= 30
+        assert abs(tint - text) >= 140
+    view.deleteLater()
+    app.processEvents()

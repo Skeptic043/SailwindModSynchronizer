@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import dataclass
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPalette
@@ -41,10 +43,24 @@ class _VersionCombo(QComboBox):
         event.ignore()
 
 
+@dataclass
+class _Row:
+    repo: str
+    missing: bool
+    target: str
+    in_catalog: bool
+    pin: PinnedMod
+
+    @property
+    def can_update(self) -> bool:
+        return bool(self.target and not self.pin.deferral(self.target))
+
+
 class PackView(QWidget):
     bulk_enabled = Signal(bool)
     toggle_enabled = Signal(str, bool)
     update_requested = Signal(str)
+    preference_requested = Signal(str, str, bool)
     update_all_requested = Signal(list)
     download_requested = Signal(str)
     import_requested = Signal(str)
@@ -91,17 +107,18 @@ class PackView(QWidget):
         self._progress_timer.setSingleShot(True)
         self._progress_timer.setInterval(3000)
         self._progress_timer.timeout.connect(self._reset_operation_progress)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", ""])
-        enable_column_resize(self.table, [48, 180, 220, 140, 110, 220])
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "", "Last changed"])
+        enable_column_resize(self.table, [48, 180, 220, 140, 110, 220, 155])
         enable_column_sort(self.table, default_column=1)
         self.columns = ColumnLayout(self.table, locked={0, 1, 5})
+        self.table.setColumnHidden(6, True)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
         self.table.model().layoutChanged.connect(self._apply_filter)
-        self._row_state: dict[str, tuple[str, bool, bool, bool]] = {}
+        self._row_state: dict[str, _Row] = {}
 
         header = QHBoxLayout()
         titles = QVBoxLayout()
@@ -125,7 +142,8 @@ class PackView(QWidget):
         guid_item = self.table.item(row, 2)
         if name_item is None or guid_item is None:
             return None
-        repo = self._row_state.get(guid_item.text(), ("",))[0]
+        state = self._row_state.get(guid_item.text())
+        repo = state.repo if state else ""
         return name_item.text(), repo
 
     def reveal_mod(self, guid: str) -> bool:
@@ -242,17 +260,25 @@ class PackView(QWidget):
                     has_repo=bool(repo),
                     missing=guid in missing,
                 )
+                added = _local_date(pinned.added_at)
+                updated = _local_date(pinned.updated_at)
+                history = f"Added to pack: {added or 'Unknown'}\nLast version change: {updated or 'Unknown'}"
+                version_combo.setToolTip(f"{version_combo.toolTip()}\n{history}")
+                changed = sortable_item(updated or added or "—", pinned.updated_at or pinned.added_at)
+                changed.setToolTip(history)
+                self.table.setItem(index, 6, changed)
                 self._enable_row_context_menu(version_combo, guid)
                 self.table.setCellWidget(index, 3, version_combo)
                 is_missing = guid in missing
                 update = update_target(source, pinned.version, prereleases=prereleases)
-                can_update = bool(update)
                 in_catalog = guid in catalog_guids or any(
                     same_repo(entry.repo, repo) for entry in catalog if repo
                 )
-                self._row_state[guid] = (repo, is_missing, can_update, in_catalog)
+                self._row_state[guid] = _Row(repo, is_missing, update, in_catalog, pinned)
+                status = pinned.deferral(update)
+                latest_label = latest_text(latest, source.prerelease_raw if source else "", update)
                 latest_item = sortable_item(
-                    latest_text(latest, source.prerelease_raw if source else "", update),
+                    f"{status} · {latest_label}" if status else latest_label,
                     version_sort_key(update or latest),
                 )
                 self.table.setItem(index, 4, latest_item)
@@ -261,10 +287,10 @@ class PackView(QWidget):
                 actions = QWidget()
                 actions_layout = QHBoxLayout(actions)
                 actions_layout.setContentsMargins(4, 0, 4, 0)
-                label, tip = _main_action(repo, is_missing, can_update)
+                label, tip = _main_action(repo, is_missing, bool(update))
                 main_button = QPushButton(label)
                 main_button.setToolTip(tip)
-                main_button.setEnabled(label != "Update" or can_update)
+                main_button.setEnabled(label != "Update" or bool(update))
                 main_button.clicked.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
                 actions_layout.addWidget(main_button)
                 remove_btn = QPushButton("Remove")
@@ -453,7 +479,7 @@ class PackView(QWidget):
 
     def updatable_guids(self) -> list[str]:
         """Return the GUIDs of the pack's mods whose source has a newer version."""
-        return [guid for guid, (_, _, can_update, _) in self._row_state.items() if can_update]
+        return [guid for guid, row in self._row_state.items() if row.can_update]
 
     def _run_main_action(self, action: str, guid: str) -> None:
         signals = {
@@ -553,7 +579,7 @@ class PackView(QWidget):
         state = self._row_state.get(guid)
         if state is None:
             return None
-        repo, missing, can_update, in_catalog = state
+        repo, missing, can_update, in_catalog = state.repo, state.missing, bool(state.target), state.in_catalog
         editable = not self._bulk_busy
         menu = QMenu(self)
         page = repo_page_url(repo)
@@ -577,6 +603,21 @@ class PackView(QWidget):
         main_action.setToolTip(tip)
         main_action.setEnabled(editable and (label != "Update" or can_update))
         main_action.triggered.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
+
+        def preference(label: str, skip: str = "", pause: bool = False) -> None:
+            action = menu.addAction(label)
+            action.setEnabled(editable and not self._actions_blocked)
+            action.triggered.connect(lambda: self.preference_requested.emit(guid, skip, pause))
+
+        if state.pin.updates_paused:
+            preference("Resume updates")
+        else:
+            if state.pin.skipped_version:
+                preference(f"Stop skipping {state.pin.skipped_version}")
+            if state.can_update:
+                preference(f"Skip version {state.target}", skip=state.target)
+            if repo or in_catalog:
+                preference("Pause updates", pause=True)
         remove = menu.addAction("Remove")
         remove.setEnabled(editable)
         remove.triggered.connect(lambda _=False, value=guid: self.remove_requested.emit(value))
@@ -592,3 +633,12 @@ def _main_action(repo: str, missing: bool, can_update: bool) -> tuple[str, str]:
     if missing:
         return "Import", "No repository is known for this mod. Import its .dll or .zip, or add a repository."
     return "Update", "This mod is on the newest version its source has"
+
+
+def _local_date(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y, %H:%M")
+    except (ValueError, OSError, OverflowError):
+        return ""

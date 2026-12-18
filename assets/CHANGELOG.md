@@ -1,5 +1,12 @@
 # Change Log
 
+## 0.11.1rc1 (Private test build)
+
+- Right-click a mod in your pack to skip one version or pause updates until you resume them. Update all respects your choice in each pack.
+- Hover over the installed version to see when you added the mod and last changed versions. To sort by date, right-click a column heading and turn on Last changed. Older packs may have unknown dates.
+- Mods already in your pack stand out more in the catalog.
+- Add GitHub repo now keeps the plugin folder separate from the display name. This fixes cases where installing one mod from a ZIP also installed another.
+
 ## 0.11.0 (2026-12-14)
 
 - **Import Mod DLL/ZIP** also takes `.7z` and `.rar` files, and mods released on GitHub only as `.7z` or `.rar` can be installed and updated. RAR needs `bsdtar`, which Windows 10 (1803 and later), Windows 11 and SteamOS include; if it's missing, the app links to a help page.

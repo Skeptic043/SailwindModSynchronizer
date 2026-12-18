@@ -23,6 +23,10 @@ class ExtractError(ValueError):
     pass
 
 
+class NoPluginDlls(ExtractError):
+    """A readable archive without any plugin DLLs."""
+
+
 def normalize_plugin_archive(
     archive: Path,
     dest: Path,
@@ -178,7 +182,7 @@ def _rename_generic_folders(dest: Path, folders: list[str], ready_names: list[st
     shared library.main_dll.pick_main_dll.
     """
     ready = [name.strip() for name in (ready_names or []) if name and name.strip()]
-    expected = ready[0] if len(ready) == 1 else None
+    expected = ready[0] if len(ready) == len(folders) == 1 else None
     result: list[str] = []
     for name in folders:
         folder = dest / name
@@ -252,7 +256,7 @@ def _copy_plugin_contents(source: Path, dest: Path, archive: Path) -> list[str]:
         _copy_tree(source, dest / name)
         return [name]
 
-    raise ExtractError("No plugin DLLs found in archive")
+    raise NoPluginDlls("No plugin DLLs found in archive")
 
 
 def _copy_overlay_steam_api(overlay_root: Path, dest: Path, folders: list[str]) -> None:

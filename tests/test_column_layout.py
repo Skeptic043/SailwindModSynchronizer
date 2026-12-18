@@ -94,6 +94,11 @@ def test_column_menu_never_hides_mod_on_or_row_buttons() -> None:
             toggles = {action.text(): action for action in menu.actions() if action.isCheckable()}
             assert "" not in toggles
             assert {text for text, action in toggles.items() if not action.isEnabled()} == locked
+            if view is pack_view:
+                changed = toggles.pop("Last changed")
+                assert not changed.isChecked()
+                changed.trigger()
+                assert not view.table.isColumnHidden(6)
             assert all(action.isChecked() for action in toggles.values())
             menu.deleteLater()
     finally:

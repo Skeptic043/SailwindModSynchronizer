@@ -310,7 +310,7 @@ def catalog_pack_button(entry: CatalogEntry, pack: ModPack | None, *, prerelease
             f"The pack has this mod from {repo_short_name(pinned.repo)}. "
             f"Choose a version from {repo_short_name(entry.repo)} to use instead.",
         )
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    if pinned.offered_update(entry, prereleases=prereleases):
         return (
             "Update",
             "A newer version is available. Choose a version to download and pin on the pack.",
@@ -350,7 +350,10 @@ def _catalog_status(entry: CatalogEntry, pack: ModPack | None, *, prereleases: b
         return "Custom" if entry.custom else "Available"
     if not _pinned_from_source(entry, pinned):
         return "Other source in pack"
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    target = update_target(entry, pinned.version, prereleases=prereleases)
+    if status := pinned.deferral(target):
+        return f"{status} · {pinned.version}"
+    if target:
         return "Update"
     return f"Installed {pinned.version}"
 
@@ -367,11 +370,13 @@ def _entry_matches_filter(entry: CatalogEntry, query: str) -> bool:
 
 
 def _in_pack_row_background(widget: QWidget) -> QColor:
-    base = widget.palette().color(QPalette.ColorRole.Base)
-    tint = base.lighter(118)
-    if tint == base:
-        tint = base.darker(104)
-    return tint
+    palette = widget.palette()
+    base = palette.color(QPalette.ColorRole.Base)
+    text = palette.color(QPalette.ColorRole.Text)
+    accent = palette.color(QPalette.ColorRole.Highlight)
+    # Blend towards text as well as the theme accent so even black and white bases change.
+    channels = zip(base.getRgb()[:3], text.getRgb()[:3], accent.getRgb()[:3])
+    return QColor(*((7 * bg + 2 * fg + highlight) // 10 for bg, fg, highlight in channels))
 
 
 def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> CatalogEntry | None:

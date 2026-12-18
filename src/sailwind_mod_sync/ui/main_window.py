@@ -237,6 +237,7 @@ class MainWindow(QMainWindow):
         self._prefetch_timer.setSingleShot(True)
         self._prefetch_timer.timeout.connect(self._run_pending_plugin_prefetch)
         self._gui_call = GuiCall(self)
+        self.manager.confirm_deferred = lambda *args: bool(self._gui_call(self._ask_deferred_update, *args))
 
         self._updates_hint = QLabel(self.statusBar())
         self._updates_hint.setStyleSheet(UPDATES_HINT_STYLE)
@@ -318,6 +319,7 @@ class MainWindow(QMainWindow):
         self.pack_view.bulk_enabled.connect(self._set_all_mods_enabled)
         self.pack_view.toggle_enabled.connect(self._toggle_mod)
         self.pack_view.update_requested.connect(self._update_mod)
+        self.pack_view.preference_requested.connect(self._set_update_preference)
         self.pack_view.update_all_requested.connect(self._update_all_mods)
         self.pack_view.download_requested.connect(self._download_mod)
         self.pack_view.import_requested.connect(self._import_missing_mod)
@@ -1637,6 +1639,26 @@ class MainWindow(QMainWindow):
         if chosen is None:
             return
         self._set_pack_mod_version(target_guid, chosen[0], chosen[1], repo=source)
+
+    def _ask_deferred_update(self, pack: str, guid: str, version: str) -> bool:
+        answer = QMessageBox.question(
+            QApplication.activeModalWidget() or self, "Deferred dependency",
+            f"Another mod wants to update {self.manager.mod_display_name(guid)} to {version} in {pack}. "
+            "You deferred this update. Allow it this time?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    @_unless_bulk_running
+    def _set_update_preference(self, guid: str, skipped: str, paused: bool) -> None:
+        pack_id = self.current_pack_id()
+        if not pack_id or self._busy:
+            return
+        try:
+            self.manager.set_update_preference(pack_id, guid, skipped, paused)
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.critical(self, "Could not save update preference", str(exc))
+        self._reload_views()
 
     @_unless_bulk_running
     def _update_mod(self, guid: str) -> None:
