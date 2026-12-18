@@ -1549,7 +1549,7 @@ def test_catalog_lists_each_source_and_offers_switching() -> None:
         rows = {
             view.table.item(row, 1).text(): (
                 view.table.item(row, 4).text(),
-                view.table.cellWidget(row, 5).findChildren(QPushButton)[1],
+                view.table.cellWidget(row, 5).findChild(QPushButton),
             )
             for row in range(view.table.rowCount())
         }
@@ -1558,7 +1558,7 @@ def test_catalog_lists_each_source_and_offers_switching() -> None:
         rows = {
             view.table.item(row, 1).text(): (
                 view.table.item(row, 4).text(),
-                view.table.cellWidget(row, 5).findChildren(QPushButton)[1],
+                view.table.cellWidget(row, 5).findChild(QPushButton),
             )
             for row in range(view.table.rowCount())
         }

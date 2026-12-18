@@ -392,9 +392,14 @@ class Manager:
                     if from_index:
                         changed = False
                         if not (entry.available and entry.latest_raw and not is_newer(raw, entry.latest_raw)):
+                            entry.published_at = release.published_at
                             entry.latest_raw = raw
                             entry.latest_version = version_id(raw)
                             entry.available = bool(entry.latest_version)
+                            changed = True
+                        elif (release.published_at and version_id(raw) == version_id(entry.latest_raw)
+                              and entry.published_at != release.published_at):
+                            entry.published_at = release.published_at
                             changed = True
                         if entry.prerelease_raw and entry.latest_raw and not is_newer(entry.prerelease_raw, entry.latest_raw):
                             entry.prerelease_raw = ""
@@ -413,6 +418,8 @@ class Manager:
                         latest[entry.primary_guid] = raw
                         for guid in entry.guids:
                             latest[guid] = raw
+                        if release.published_at or version_id(entry.latest_raw) != version_id(raw):
+                            entry.published_at = release.published_at
                         entry.latest_raw = raw
                         entry.latest_version = version_id(raw)
                         entry.available = bool(entry.latest_version)
@@ -483,6 +490,7 @@ class Manager:
                 primary_guid=guid,
                 name=unit.name.strip() or folder or catalog_mod_name(guid),
                 latest_raw=version_raw,
+                published_at=release.published_at,
                 latest_version=version,
                 available=bool(version),
                 custom=True,
@@ -499,6 +507,7 @@ class Manager:
                 primary_guid=guid,
                 name=ref.repo,
                 latest_raw=version_raw,
+                published_at=release.published_at,
                 latest_version=version,
                 available=bool(version),
                 custom=True,

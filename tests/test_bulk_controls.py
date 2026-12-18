@@ -395,14 +395,15 @@ def test_filter_rebuild_restores_available_and_unavailable_buttons(window, manag
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
         for row in range(window.catalog_view.table.rowCount()):
-            assert all(not button.isEnabled() for button in window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton))
+            for col in (5, 6):
+                assert not window.catalog_view.table.cellWidget(row, col).findChild(QPushButton).isEnabled()
     finally:
         release.set()
         wait_for_changes(app, window)
     for row in range(window.catalog_view.table.rowCount()):
-        buttons = window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton)
-        assert buttons[0].isEnabled()
-        assert buttons[1].isEnabled() == (window.catalog_view.table.item(row, 2).text() == "example.test")
+        table = window.catalog_view.table
+        assert table.cellWidget(row, 6).findChild(QPushButton).isEnabled()
+        assert table.cellWidget(row, 5).findChild(QPushButton).isEnabled() == (table.item(row, 2).text() == "example.test")
 
 
 def test_success_subtitle_expires_and_next_progress_cancels_old_timeout(window):
@@ -677,7 +678,7 @@ def test_single_input_filter_blocks_actual_input_without_repainting_controls(win
         window.pack_list.setCurrentRow(other_row)
         assert window.current_pack_id() == pack.id and manager.config.last_pack_id == pack.id
         assert not saves
-        app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut.id()))
+        app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut))
         assert not shortcuts and not launches
         scrollbar = window.pack_view.table.verticalScrollBar()
         before = scrollbar.value()
@@ -695,7 +696,7 @@ def test_single_input_filter_blocks_actual_input_without_repainting_controls(win
         wait_for_changes(app, window)
     assert not window._single_input_filter_installed
     assert calls == [{"example.mod00"}] and not launches
-    app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut.id()))
+    app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut))
     assert shortcuts == [True]
     window.pack_list.setCurrentRow(other_row)
     assert window.current_pack_id() == other.id and saves == [other.id]

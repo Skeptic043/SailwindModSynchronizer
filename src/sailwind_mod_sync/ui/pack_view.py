@@ -121,7 +121,7 @@ class PackView(QWidget):
         self._progress_timer.setInterval(3000)
         self._progress_timer.timeout.connect(self._reset_operation_progress)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", ""])
+        self.table.setHorizontalHeaderLabels(["On", "Mod", "GUID", "Version", "Latest", "Actions"])
         enable_column_resize(self.table, [48, 180, 220, 140, 110, 220])
         enable_column_sort(self.table, default_column=1)
         self.columns = ColumnLayout(self.table, locked={0, 1, 5})

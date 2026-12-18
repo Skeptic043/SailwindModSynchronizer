@@ -763,6 +763,7 @@ def _parse_graphql_release_node(node: dict) -> tuple[RemoteRelease, bool]:
         assets=assets,
         html_url=str(node.get("url") or ""),
         prerelease=bool(node.get("isPrerelease")),
+        published_at=str(node.get("publishedAt") or ""),
     )
     assets_page_info = assets_conn.get("pageInfo") if isinstance(assets_conn.get("pageInfo"), dict) else {}
     assets_incomplete = bool(assets_page_info.get("hasNextPage")) and not _has_mod_file(release)
@@ -857,6 +858,7 @@ def _parse_github_payload(data: dict) -> RemoteRelease:
         html_url=str(data.get("html_url") or ""),
         body=str(data.get("body") or ""),
         prerelease=bool(data.get("prerelease")),
+        published_at=str(data.get("published_at") or ""),
     )
 
 
@@ -890,6 +892,7 @@ def _parse_gitlab_payload(data: dict) -> RemoteRelease:
         name=str(data.get("name") or data.get("tag_name") or ""),
         assets=assets,
         html_url=str(data.get("_links", {}).get("self") or ""),
+        published_at=str(data.get("released_at") or ""),
     )
 
 
@@ -983,3 +986,28 @@ def _release_cache_path(paths: AppPaths, ref: RepoRef) -> Path:
 def _release_list_cache_path(paths: AppPaths, ref: RepoRef) -> Path:
     key = ref.full_path.replace("/", "_")
     return paths.etag_dir / f"{key}.releases.json"
+
+
+def cached_release_date(paths: AppPaths, repo: str, version: str) -> str:
+    """Recover dates for catalogs saved before update scans retained publication times."""
+    try:
+        ref = parse_repo_url(repo)
+    except ValueError:
+        return ""
+    if not ref.is_github:
+        return ""
+    wanted = version_id(version)
+    if not wanted:
+        return ""
+    for cache in (_release_cache_path(paths, ref), _release_list_cache_path(paths, ref)):
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for item in data if isinstance(data, list) else [data]:
+            if not isinstance(item, dict) or not item.get("published_at") or item.get("draft"):
+                continue
+            release = RemoteRelease(str(item.get("tag_name") or ""), str(item.get("name") or ""), [])
+            if version_id(release_version_text(release)) == wanted:
+                return str(item["published_at"])
+    return ""

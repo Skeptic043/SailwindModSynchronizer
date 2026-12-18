@@ -60,6 +60,7 @@ def serialize_release(release: RemoteRelease | None) -> dict[str, Any] | None:
         "name": release.name,
         "html_url": release.html_url,
         "prerelease": bool(release.prerelease),
+        "published_at": release.published_at,
         "assets": assets,
     }
 
@@ -87,6 +88,7 @@ def deserialize_release(data: Any) -> RemoteRelease | None:
         assets=assets,
         html_url=str(data.get("html_url") or ""),
         prerelease=bool(data.get("prerelease")),
+        published_at=str(data.get("published_at") or ""),
     )
 
 

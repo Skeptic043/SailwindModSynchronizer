@@ -117,6 +117,7 @@ def test_batch_latest_releases_batches_aliases_and_preserves_prerelease_rules() 
     assert fallback_calls == []
     alpha_stable, alpha_pre = results["https://github.com/alice/alpha"]
     assert alpha_stable is not None and alpha_stable.tag == "v1.5.0"
+    assert alpha_stable.published_at == "2026-10-02T00:00:00Z"
     assert alpha_pre is not None and alpha_pre.tag == "v2.0.0-beta.1"
     beta_stable, beta_pre = results["https://github.com/bob/beta"]
     assert beta_stable is not None and beta_stable.tag == "v0.9.0"
