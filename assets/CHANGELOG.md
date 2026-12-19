@@ -1,5 +1,12 @@
 # Change Log
 
+## 0.11.1rc5 (Private test build)
+
+- Exported packs no longer include the versions you skipped or the mods you paused, so the people you share a pack with still get updates.
+- A skipped or paused mod that isn't downloaded yet now shows Download instead of a greyed-out Update.
+- Saying No to updating a skipped or paused dependency during Update all is no longer listed as a failed update.
+- Gallus Refit installs from its Thunderstore ZIP, so its plugins and hull files stay together.
+
 ## 0.11.1rc4 (Private test build)
 
 - Last updated now shows dates as YYYY/MM/DD. Click the heading to sort by release date.
