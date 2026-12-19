@@ -53,15 +53,15 @@ class _Row:
 
     def main_action(self) -> tuple[str, str, bool]:
         """Label, tooltip and availability shared by the button and context menu."""
-        if self.target:
-            if not self.can_update:
-                tip = "Resume updates" if self.pin.updates_paused else f"Stop skipping {self.target}"
-                return "Update", f"{tip} to update this mod", False
+        if self.can_update:
             return "Update", "Download the newest version from the mod's source and use it in this pack", True
         if self.missing and self.repo:
             return "Download", "This version is not downloaded yet. Download it now, or it downloads when you play the pack.", True
         if self.missing:
             return "Import", "No repository is known for this mod. Import its .dll or .zip, or add a repository.", True
+        if self.target:
+            tip = "Resume updates" if self.pin.updates_paused else f"Stop skipping {self.target}"
+            return "Update", f"{tip} to update this mod", False
         return "Update", "This mod is on the newest version its source has", False
 
     @property
@@ -615,11 +615,6 @@ class PackView(QWidget):
         main_action.setToolTip(tip)
         main_action.setEnabled(editable and enabled)
         main_action.triggered.connect(lambda _=False, value=guid, action=label: self._run_main_action(action, value))
-
-        if state.missing and state.repo and state.target and not state.can_update:
-            download = menu.addAction("Download pinned version")
-            download.setEnabled(editable and not self._actions_blocked)
-            download.triggered.connect(lambda: self.download_requested.emit(guid))
 
         def preference(label: str, skip: str = "", pause: bool = False) -> None:
             action = menu.addAction(label)

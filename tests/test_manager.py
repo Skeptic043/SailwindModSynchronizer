@@ -1715,22 +1715,29 @@ def test_update_mods_continues_past_failures(paths: AppPaths, monkeypatch) -> No
     manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
     pack = manager.packs.create("Crew")
 
+    from sailwind_mod_sync.manager import ChangeCancelled
+
     def fake_update(pack_id, guid, progress=None, **kwargs):
         if guid == "com.example.broken":
             raise RuntimeError("No GitHub release")
+        if guid == "com.example.declined":
+            raise ChangeCancelled("Kept the deferred version")
         return PinnedMod(guid=guid, version="2.0.0")
 
     monkeypatch.setattr(manager, "update_mod", fake_update)
     messages: list[str] = []
     try:
         updated, failures = manager.update_mods(
-            pack.id, ["com.example.broken", "com.example.mod"], progress=messages.append
+            pack.id, ["com.example.broken", "com.example.declined", "com.example.mod"], progress=messages.append
         )
     finally:
         manager.close()
     assert [pin.guid for pin in updated] == ["com.example.mod"]
+    # Declining a deferred dependency's update is the player's choice, not a failure.
     assert failures == ["com.example.broken: No GitHub release"]
-    assert messages == ["Updating com.example.broken (1/2)…", "Updating com.example.mod (2/2)…"]
+    assert messages == [
+        "Updating com.example.broken (1/3)…", "Updating com.example.declined (2/3)…", "Updating com.example.mod (3/3)…",
+    ]
 
 
 def test_clear_cache_deletes_downloadable_data_and_keeps_user_data(paths: AppPaths, tmp_path: Path) -> None:

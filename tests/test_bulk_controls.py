@@ -1352,7 +1352,7 @@ def test_helmvr_and_uuvr_toggle_and_remove_together_without_prompts(window, mana
     assert not prompts
 
 
-def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
+def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager, monkeypatch):
     app, window = window
     guid = "example.test"
     pack_id = window.current_pack_id()
@@ -1367,20 +1367,24 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
         next(action for action in menu.actions() if action.text() == label).trigger()
         app.processEvents()
 
-    def update_enabled():
-        buttons = view.table.cellWidget(0, 5).findChildren(QPushButton)
-        button = next(b for b in buttons if b.text() == "Update")
+    def main_action():
+        button = view.table.cellWidget(0, 5).findChildren(QPushButton)[0]
         menu = view._menu_for_guid(guid)
-        action = next(a for a in menu.actions() if a.text() == "Update")
+        action = next(a for a in menu.actions() if a.text() == button.text())
         assert button.isEnabled() == action.isEnabled()
-        return button.isEnabled()
+        return button.text(), button.isEnabled()
+
+    def update_enabled():
+        label, enabled = main_action()
+        return label == "Update" and enabled
 
     choose("Skip version 1.0.0")
-    assert not update_enabled()
+    # The pinned version isn't downloaded, so the row offers to download it instead of a disabled Update.
+    assert main_action() == ("Download", True)
     downloads = []
     view.download_requested.disconnect()
     view.download_requested.connect(downloads.append)
-    choose("Download pinned version")
+    view.table.cellWidget(0, 5).findChildren(QPushButton)[0].click()
     assert downloads == [guid]
     choose("Stop skipping 1.0.0")
     assert update_enabled()
@@ -1401,7 +1405,12 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager):
     assert not view.updatable_guids()
     assert not manager.updatable_guids(manager.packs.get(pack_id))
 
-    assert not update_enabled()
+    assert main_action() == ("Download", True)
+    # Once the pinned version is downloaded, the deferred row shows a disabled Update that says how to resume.
+    monkeypatch.setattr(manager, "missing_mods", lambda pack: [])
+    window._reload_views()
+    assert main_action() == ("Update", False)
+    assert view.table.cellWidget(0, 5).findChildren(QPushButton)[0].toolTip().startswith("Resume updates")
     choose("Resume updates")
     assert update_enabled()
     assert view.updatable_guids() == [guid]
