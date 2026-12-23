@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -375,7 +376,7 @@ def test_linux_apply_script_text(tmp_path: Path) -> None:
     assert script.name == "apply_update.sh"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Runs the generated shell script")
+@pytest.mark.skipif(sys.platform != "linux", reason="The generated shell script reads /proc")
 def test_linux_apply_script_waits_copies_and_restarts(tmp_path: Path) -> None:
     import time
 
