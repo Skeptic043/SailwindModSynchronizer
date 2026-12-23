@@ -105,12 +105,10 @@ class SettingsDialog(QDialog):
         updates.addRow("App updates", self.check_updates)
         self.auto_scan = QCheckBox("Automatically check for mod updates")
         self.auto_scan.setToolTip(
-            "Scans your catalog repositories for new releases after startup. "
-            "Requires a GitHub token."
+            "Looks for new mod releases after startup. "
+            "With a GitHub token, new releases can show up sooner."
         )
         self.auto_scan.setChecked(config.auto_scan_mods)
-        self.auto_scan.setEnabled(bool(config.token()))
-        self.token.textChanged.connect(self._sync_auto_scan_enabled)
         updates.addRow("Mod updates", self.auto_scan)
         self.prerelease_updates = QCheckBox("Include prereleases in mod updates")
         self.prerelease_updates.setToolTip(
@@ -201,9 +199,6 @@ class SettingsDialog(QDialog):
     def _toggle_token(self, checked: bool) -> None:
         mode = QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
         self.token.setEchoMode(mode)
-
-    def _sync_auto_scan_enabled(self, text: str) -> None:
-        self.auto_scan.setEnabled(bool(text.strip()))
 
     def _open_github_token_page(self) -> None:
         open_web_url(GITHUB_NEW_TOKEN_URL, self)
