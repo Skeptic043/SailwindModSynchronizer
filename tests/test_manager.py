@@ -1715,22 +1715,29 @@ def test_update_mods_continues_past_failures(paths: AppPaths, monkeypatch) -> No
     manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
     pack = manager.packs.create("Crew")
 
+    from sailwind_mod_sync.manager import ChangeCancelled
+
     def fake_update(pack_id, guid, progress=None, **kwargs):
         if guid == "com.example.broken":
             raise RuntimeError("No GitHub release")
+        if guid == "com.example.declined":
+            raise ChangeCancelled("Kept the deferred version")
         return PinnedMod(guid=guid, version="2.0.0")
 
     monkeypatch.setattr(manager, "update_mod", fake_update)
     messages: list[str] = []
     try:
         updated, failures = manager.update_mods(
-            pack.id, ["com.example.broken", "com.example.mod"], progress=messages.append
+            pack.id, ["com.example.broken", "com.example.declined", "com.example.mod"], progress=messages.append
         )
     finally:
         manager.close()
     assert [pin.guid for pin in updated] == ["com.example.mod"]
+    # Declining a deferred dependency's update is the player's choice, not a failure.
     assert failures == ["com.example.broken: No GitHub release"]
-    assert messages == ["Updating com.example.broken (1/2)…", "Updating com.example.mod (2/2)…"]
+    assert messages == [
+        "Updating com.example.broken (1/3)…", "Updating com.example.declined (2/3)…", "Updating com.example.mod (3/3)…",
+    ]
 
 
 def test_clear_cache_deletes_downloadable_data_and_keeps_user_data(paths: AppPaths, tmp_path: Path) -> None:
@@ -2153,7 +2160,7 @@ def test_read_plugins_follow_a_new_download_of_the_same_version(paths: AppPaths,
     pack = manager.packs.create("Deps")
     manager.add_library_mod_to_pack(pack.id, "com.example.api", "1.0.0")
     manager.add_library_mod_to_pack(pack.id, "com.example.consumer", "1.0.0")
-    manager.read_pack_plugins(pack.id)
+    manager.plugin_owners(pack.id)
     assert manager.dependents(pack.id, "com.example.api") == ["com.example.consumer"]
 
     # The same release downloaded again no longer needs the API.
@@ -2166,3 +2173,113 @@ def test_read_plugins_follow_a_new_download_of_the_same_version(paths: AppPaths,
 
     assert manager.dependents(pack.id, "com.example.api") == []
     manager.close()
+
+
+def test_install_declared_plugin_from_custom_repo_only_installs_its_folder(manager, tmp_path, monkeypatch):
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+
+    archive = tmp_path / "Both.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in ("Alpha", "Beta"):
+            plugin = (f"example.{name.lower()}", f"{name} Mod", "1.0.0")
+            zf.writestr(f"{name}Mod/{name}.dll", managed_dll((plugin,)))
+
+    def fetch(*args, **kwargs):
+        assets = [ReleaseAsset(name, f"https://example/{name}") for name in ("Both.zip", "Extras.zip")]
+        return RemoteRelease(tag="v1.0.0", name="v1.0.0", assets=assets)
+
+    def download(url, dest, progress=None):
+        if dest.name == "Extras.zip":
+            with zipfile.ZipFile(dest, "w") as zf:
+                zf.writestr("manual.txt", "Help")
+        else:
+            dest.write_bytes(archive.read_bytes())
+
+    monkeypatch.setattr(manager.http, "download", download)
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", fetch)
+    monkeypatch.setattr("sailwind_mod_sync.library.download.fetch_release", fetch)
+    repo = "https://github.com/example/Both"
+    entries = manager.add_catalog_repo(repo)
+    assert sorted(entry.name for entry in entries) == ["Alpha Mod", "Beta Mod"]
+    pack = manager.packs.create("Separate")
+    pin = manager.install_mod(pack.id, "example.alpha", repo=repo)
+    plugins = manager.packs.plugins_dir(pack.id)
+    assert [p.name for p in plugins.iterdir()] == ["AlphaMod"]
+    assert pin.plugin_folders == ["AlphaMod"]
+    assert (plugins / "AlphaMod/Alpha.dll").is_file()
+    assert manager.packs.get(pack.id).find_mod("example.beta") is None
+    manager.install_mod(pack.id, "example.beta", repo=repo)
+    assert (plugins / "BetaMod/Beta.dll").is_file()
+    assert (plugins / "AlphaMod/Alpha.dll").is_file()
+
+
+def test_multiple_generic_folders_select_by_dll_name(tmp_path):
+    from sailwind_mod_sync.library.extract import normalize_plugin_archive
+
+    archive = tmp_path / "Generic.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("mod/Alpha.dll", b"alpha")
+        zf.writestr("mods/Beta.dll", b"beta")
+    for name in ("Alpha", "Beta"):
+        dest = tmp_path / name
+        assert normalize_plugin_archive(archive, dest, keep_folders=[name]) == [name]
+        assert (dest / name / f"{name}.dll").is_file()
+
+
+def test_pack_dates_follow_version_changes_only(manager, tmp_path):
+    from plugin_metadata_fixture import managed_dll
+
+    pack = manager.packs.create("History")
+    dll = tmp_path / "Dates.dll"
+
+    def install(version):
+        dll.write_bytes(managed_dll((("example.dates", "Dates", version),)))
+        manager.import_local_mod(dll, pack.id)
+        return manager.packs.get(pack.id).find_mod("example.dates")
+
+    first = install("1.0.0")
+    assert first.added_at and not first.updated_at
+    second = install("2.0.0")
+    assert second.added_at == first.added_at and second.updated_at
+    assert install("2.0.0").updated_at == second.updated_at
+    manager.set_mod_enabled(pack.id, first.guid, False)
+    assert manager.packs.get(pack.id).find_mod(first.guid).updated_at == second.updated_at
+    older = install("1.0.0")
+    assert older.added_at == first.added_at and older.updated_at > second.updated_at
+    assert not PinnedMod.from_dict({"guid": "legacy", "version": "1.0"}).added_at
+
+
+def test_paused_model_requires_consent_for_bundled_upgrade(paths, tmp_path):
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    manager = _coop_manager(paths, tmp_path, model_versions=("0.1.7",))
+    pack = manager.packs.create("Co-op")
+    manager.add_library_mod_to_pack(pack.id, PLAYER_MODEL_GUID, "0.1.7")
+    manager.set_update_preference(pack.id, PLAYER_MODEL_GUID, "", True)
+    with pytest.raises(ChangeCancelled):
+        manager.set_pack_mod_version(pack.id, COOP_GUID, "0.6.0", "v0.6.0")
+    assert manager.packs.get(pack.id).find_mod(PLAYER_MODEL_GUID).version == "0.1.7"
+    manager.confirm_deferred = lambda name, guid, target: guid == PLAYER_MODEL_GUID and target == "0.2.0"
+    manager.set_pack_mod_version(pack.id, COOP_GUID, "0.6.0", "v0.6.0")
+    model = manager.packs.get(pack.id).find_mod(PLAYER_MODEL_GUID)
+    assert model.version == "0.2.0" and model.updates_paused
+    manager.close()
+
+
+def test_skipped_dependency_needs_consent_before_enable(manager, monkeypatch):
+    from sailwind_mod_sync.manager import ChangeCancelled
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan
+
+    guid = "example.test"
+    pack = manager.packs.create("Skipped")
+    manager.packs.upsert_mod(pack.id, PinnedMod(guid, "0.9.0", enabled=False))
+    manager.set_update_preference(pack.id, guid, "v1.0.0", False)
+    plan = DependencyPlan("example.other", enable=[guid], update=[guid])
+    with pytest.raises(ChangeCancelled):
+        manager.apply_dependency_plan(pack.id, plan)
+    assert not manager.packs.get(pack.id).find_mod(guid).enabled
+    calls = []
+    monkeypatch.setattr(manager, "install_mod", lambda *args, **kwargs: calls.append(args))
+    manager.update_mod(pack.id, guid)
+    assert calls == [(pack.id, guid)]

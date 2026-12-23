@@ -311,3 +311,24 @@ def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPa
     assert manager.catalog[0].latest_raw == "v1.5.0"
     assert manager.catalog[0].prerelease_raw == ""
 
+
+
+def test_release_date_matches_catalog_version_and_survives_scan(manager, paths, monkeypatch):
+    import json
+    from dataclasses import replace
+    from sailwind_mod_sync.catalog.mvc import build_catalog
+
+    entry = manager.catalog[0]
+    date = "2026-02-15T15:40:00Z"
+    cache = paths.etag_dir / "example_test.release.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"tag_name": "v1.0.0", "published_at": date}), encoding="utf-8")
+    assert build_catalog(paths, [replace(entry)], [])[0].published_at == date
+    assert not build_catalog(paths, [replace(entry, latest_raw="2.0.0")], [])[0].published_at
+    release = replace(_release("v2.0.0"), published_at="2026-03-01T00:00:00Z")
+    monkeypatch.setattr("sailwind_mod_sync.manager.batch_latest_releases", lambda *a, **kw: {entry.repo: (release, None)})
+    manager.scan_updates(live=True)
+    assert entry.published_at == release.published_at
+    cache.unlink()
+    assert build_catalog(paths, [replace(entry, published_at="")], [])[0].published_at == release.published_at
+    assert not build_catalog(paths, [replace(entry, latest_raw="v3.0.0", published_at="")], [])[0].published_at

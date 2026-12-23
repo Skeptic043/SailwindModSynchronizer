@@ -20,17 +20,27 @@ def test_create_export_import_json(paths: AppPaths) -> None:
             guid="com.dizzy.sailwind.gamma",
             version="0.3.3",
             repo="https://github.com/foxyv/dizzy_sailwind_mods",
+            skipped_version="0.4.0",
         ),
     )
+    store.upsert_mod(pack.id, PinnedMod(guid="com.dizzy.sailwind.paused", version="1.0.0", updates_paused=True))
     dest = paths.root / "export.json"
     store.export_json(pack.id, dest)
     payload = json.loads(dest.read_text(encoding="utf-8"))
     assert payload["name"] == "Dizzy Sailing"
     assert payload["mods"][0]["guid"] == "com.dizzy.sailwind.gamma"
+    # Skipped and paused updates are the player's own choices, not part of a shared pack.
+    assert not any("skipped_version" in mod or "updates_paused" in mod for mod in payload["mods"])
+    assert store.get(pack.id).find_mod("com.dizzy.sailwind.paused").updates_paused
+    assert store.duplicate(pack.id, "Copy").find_mod("com.dizzy.sailwind.paused").updates_paused
     imported = store.import_file(dest, LibraryStore(paths))
     assert imported.id != pack.id
     assert imported.name == "Dizzy Sailing"
     assert imported.mods[0].version == "0.3.3"
+    payload["mods"][0].update(skipped_version="0.4.0", updates_paused=True)
+    dest.write_text(json.dumps(payload), encoding="utf-8")
+    received = store.import_file(dest, LibraryStore(paths))
+    assert all(not mod.skipped_version and not mod.updates_paused for mod in received.mods)
 
 
 def test_export_import_bundle(paths: AppPaths, tmp_path: Path) -> None:
@@ -51,10 +61,13 @@ def test_export_import_bundle(paths: AppPaths, tmp_path: Path) -> None:
     pack = packs.create("Bundle Pack")
     packs.upsert_mod(
         pack.id,
-        PinnedMod(guid="com.dizzy.sailwind.gamma", version="0.3.3", repo="https://github.com/foxyv/dizzy_sailwind_mods"),
+        PinnedMod(guid="com.dizzy.sailwind.gamma", version="0.3.3", repo="https://github.com/foxyv/dizzy_sailwind_mods",
+                  updates_paused=True),
     )
     dest = tmp_path / "pack.zip"
     packs.export_bundle(pack.id, dest, library)
+    with zipfile.ZipFile(dest) as zf:
+        assert "updates_paused" not in json.loads(zf.read("modpack.json"))["mods"][0]
     packs.delete(pack.id)
     library.delete_mod("com.dizzy.sailwind.gamma", "0.3.3")
     imported = packs.import_file(dest, library)

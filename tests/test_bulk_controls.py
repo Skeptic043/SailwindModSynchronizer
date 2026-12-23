@@ -395,14 +395,15 @@ def test_filter_rebuild_restores_available_and_unavailable_buttons(window, manag
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
         for row in range(window.catalog_view.table.rowCount()):
-            assert all(not button.isEnabled() for button in window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton))
+            for col in (5, 6):
+                assert not window.catalog_view.table.cellWidget(row, col).findChild(QPushButton).isEnabled()
     finally:
         release.set()
         wait_for_changes(app, window)
     for row in range(window.catalog_view.table.rowCount()):
-        buttons = window.catalog_view.table.cellWidget(row, 5).findChildren(QPushButton)
-        assert buttons[0].isEnabled()
-        assert buttons[1].isEnabled() == (window.catalog_view.table.item(row, 2).text() == "example.test")
+        table = window.catalog_view.table
+        assert table.cellWidget(row, 6).findChild(QPushButton).isEnabled()
+        assert table.cellWidget(row, 5).findChild(QPushButton).isEnabled() == (table.item(row, 2).text() == "example.test")
 
 
 def test_success_subtitle_expires_and_next_progress_cancels_old_timeout(window):
@@ -677,7 +678,7 @@ def test_single_input_filter_blocks_actual_input_without_repainting_controls(win
         window.pack_list.setCurrentRow(other_row)
         assert window.current_pack_id() == pack.id and manager.config.last_pack_id == pack.id
         assert not saves
-        app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut.id()))
+        app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut))
         assert not shortcuts and not launches
         scrollbar = window.pack_view.table.verticalScrollBar()
         before = scrollbar.value()
@@ -695,7 +696,7 @@ def test_single_input_filter_blocks_actual_input_without_repainting_controls(win
         wait_for_changes(app, window)
     assert not window._single_input_filter_installed
     assert calls == [{"example.mod00"}] and not launches
-    app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut.id()))
+    app.sendEvent(shortcut, QShortcutEvent(QKeySequence("Ctrl+L"), shortcut))
     assert shortcuts == [True]
     window.pack_list.setCurrentRow(other_row)
     assert window.current_pack_id() == other.id and saves == [other.id]
@@ -1349,3 +1350,67 @@ def test_helmvr_and_uuvr_toggle_and_remove_together_without_prompts(window, mana
     assert reloaded.find_mod(helmvr) is None
     assert reloaded.find_mod(uuvr) is None
     assert not prompts
+
+
+def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager, monkeypatch):
+    app, window = window
+    guid = "example.test"
+    pack_id = window.current_pack_id()
+    other = manager.packs.create("Other")
+    for target in (pack_id, other.id):
+        manager.packs.upsert_mod(target, PinnedMod(guid, "0.9.0"))
+    window._reload_views()
+    view = window.pack_view
+
+    def choose(label):
+        menu = view._menu_for_guid(guid)
+        next(action for action in menu.actions() if action.text() == label).trigger()
+        app.processEvents()
+
+    def main_action():
+        button = view.table.cellWidget(0, 5).findChildren(QPushButton)[0]
+        menu = view._menu_for_guid(guid)
+        action = next(a for a in menu.actions() if a.text() == button.text())
+        assert button.isEnabled() == action.isEnabled()
+        return button.text(), button.isEnabled()
+
+    def update_enabled():
+        label, enabled = main_action()
+        return label == "Update" and enabled
+
+    choose("Skip version 1.0.0")
+    # The pinned version isn't downloaded, so the row offers to download it instead of a disabled Update.
+    assert main_action() == ("Download", True)
+    downloads = []
+    view.download_requested.disconnect()
+    view.download_requested.connect(downloads.append)
+    view.table.cellWidget(0, 5).findChildren(QPushButton)[0].click()
+    assert downloads == [guid]
+    choose("Stop skipping 1.0.0")
+    assert update_enabled()
+    choose("Skip version 1.0.0")
+    assert not view.updatable_guids()
+    assert not manager.updatable_guids(manager.packs.get(pack_id))
+    assert manager.updatable_guids(manager.packs.get(other.id)) == [guid]
+    assert manager.update_mods(pack_id, [guid]) == ([], [])
+    manager.set_mod_enabled(pack_id, guid, False)
+    assert not manager.updatable_guids(manager.packs.get(pack_id))
+    manager.catalog[0].latest_raw = "1.1.0"
+    window._reload_views()
+    assert view.updatable_guids() == [guid]
+    assert update_enabled()
+    choose("Pause updates")
+    manager.catalog[0].latest_raw = "1.2.0"
+    window._reload_views()
+    assert not view.updatable_guids()
+    assert not manager.updatable_guids(manager.packs.get(pack_id))
+
+    assert main_action() == ("Download", True)
+    # Once the pinned version is downloaded, the deferred row shows a disabled Update that says how to resume.
+    monkeypatch.setattr(manager, "missing_mods", lambda pack: [])
+    window._reload_views()
+    assert main_action() == ("Update", False)
+    assert view.table.cellWidget(0, 5).findChildren(QPushButton)[0].toolTip().startswith("Resume updates")
+    choose("Resume updates")
+    assert update_enabled()
+    assert view.updatable_guids() == [guid]

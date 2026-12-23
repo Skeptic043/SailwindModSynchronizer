@@ -172,6 +172,7 @@ def _entry_from_dict(data: object) -> CatalogEntry | None:
         primary_guid=primary,
         name=name,
         latest_raw=raw_text,
+        published_at=str(data.get("published_at") or ""),
         latest_version=version,
         available=bool(version),
         custom=True,
@@ -186,6 +187,7 @@ def _entry_to_dict(entry: CatalogEntry) -> dict:
         "primary_guid": entry.primary_guid,
         "name": entry.name,
         "latest_raw": entry.latest_raw,
+        "published_at": entry.published_at,
         "latest_version": entry.latest_version,
         "plugin_folders": list(entry.plugin_folders),
     }
@@ -209,6 +211,7 @@ def _split_multi_mod_entry(entry: CatalogEntry) -> list[CatalogEntry]:
                 primary_guid=primary,
                 name=catalog_mod_name(primary),
                 latest_raw=entry.latest_raw,
+                published_at=entry.published_at,
                 latest_version=entry.latest_version,
                 available=entry.available,
                 custom=True,

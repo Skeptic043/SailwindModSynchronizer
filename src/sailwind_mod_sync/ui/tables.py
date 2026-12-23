@@ -130,10 +130,11 @@ class ColumnLayout(QObject):
 
     changed = Signal()
 
-    def __init__(self, table: QTableWidget, *, locked: set[int]) -> None:
+    def __init__(self, table: QTableWidget, *, locked: set[int], previous_count: int | None = None) -> None:
         super().__init__(table)
         self._table = table
         self._locked = set(locked)
+        self._previous_count = previous_count
         self._default_widths = [table.columnWidth(column) for column in range(table.columnCount())]
         header = table.horizontalHeader()
         header.setSectionsMovable(True)
@@ -188,9 +189,27 @@ class ColumnLayout(QObject):
     def restore_state(self, header_state: QByteArray | None, sort: str | None) -> None:
         header = self._table.horizontalHeader()
         if isinstance(header_state, (QByteArray, bytes, bytearray)):
-            # The saved sort is applied once below, not again for the restored indicator.
+            # Qt can place appended columns at position -1 when restoring a shorter layout.
+            # Expand the old layout first, resizing the split action column and its new neighbors.
+            count = self._table.columnCount()
+            if self._previous_count is not None:
+                legacy = QTableWidget(0, self._previous_count)
+                old = legacy.horizontalHeader()
+                if (old.restoreState(header_state) and old.count() == self._previous_count
+                        and all(old.sectionPosition(i) >= 0 for i in range(old.count()))):
+                    legacy.setColumnCount(count)
+                    for column in range(self._previous_count - 1, count):
+                        if not old.isSectionHidden(column):
+                            old.resizeSection(column, self._default_widths[column])
+                    for column in range(self._previous_count, count):
+                        old.moveSection(old.visualIndex(column), header.visualIndex(column))
+                    header_state = old.saveState()
             blocked = header.blockSignals(True)
-            header.restoreState(header_state)
+            default = header.saveState()
+            if (not header.restoreState(header_state) or header.count() != count
+                    or any(header.sectionPosition(i) < 0 for i in range(count))):
+                header.restoreState(default)
+            header.setSectionsMovable(True)
             for column in self._locked:
                 header.showSection(column)
             header.blockSignals(blocked)

@@ -51,7 +51,13 @@ def refresh_catalog(
 
 def build_catalog(paths: AppPaths, shared: list[CatalogEntry], custom: list[CatalogEntry]) -> list[CatalogEntry]:
     """Merge the shared and custom entries and apply the release versions update scans found."""
-    return apply_scanned_versions(merge_with_custom(shared, custom), load_scanned_versions(paths))
+    from sailwind_mod_sync.catalog.github import cached_release_date
+
+    entries = apply_scanned_versions(merge_with_custom(shared, custom), load_scanned_versions(paths))
+    for entry in entries:
+        if entry.latest_raw and not entry.published_at:
+            entry.published_at = cached_release_date(paths, entry.repo, entry.latest_raw)
+    return entries
 
 
 def load_mvc_entries(paths: AppPaths) -> list[CatalogEntry]:
