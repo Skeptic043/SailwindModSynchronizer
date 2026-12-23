@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 
-from sailwind_mod_sync.catalog.custom import load_custom_catalog, merge_with_custom, overlay_entries, same_repo
+from sailwind_mod_sync.catalog.custom import load_custom_catalog, merge_with_custom, overlay_entries, repo_key, same_repo
 from sailwind_mod_sync.catalog.plugin_names import PluginNames, load_plugin_names, name_entries
 from sailwind_mod_sync.catalog.scanned import apply_scanned_versions, load_scanned_versions
 from sailwind_mod_sync.constants import (
@@ -88,14 +88,18 @@ def load_cached_catalog(paths: AppPaths) -> list[CatalogEntry] | None:
 
 
 def merge_catalog(mod_list: list, versions: list) -> list[CatalogEntry]:
+    # A fork can keep its original's GUID, so a version listed with the same repository wins over the GUID alone.
     version_by_guid: dict[str, str] = {}
+    version_by_source: dict[tuple[str, str], str] = {}
     for item in versions:
         if not isinstance(item, dict):
             continue
         guid = str(item.get("guid") or "").strip()
         raw = item.get("version")
         if guid:
-            version_by_guid[guid] = "" if raw is None else str(raw).strip()
+            text = "" if raw is None else str(raw).strip()
+            version_by_guid[guid] = text
+            version_by_source[(guid, repo_key(str(item.get("repo") or "")))] = text
 
     by_key: dict[tuple[str, str], dict] = {}
     families_for_repo: dict[str, set[str]] = {}
@@ -123,7 +127,7 @@ def merge_catalog(mod_list: list, versions: list) -> list[CatalogEntry]:
                 text = str(folder).strip()
                 if text and text not in bucket["plugin_folders"]:
                     bucket["plugin_folders"].append(text)
-        raw = version_by_guid.get(guid)
+        raw = version_by_source.get((guid, repo_key(repo)), version_by_guid.get(guid))
         if raw is None:
             inline = str(item.get("version") or "").strip()
             raw = inline or None
