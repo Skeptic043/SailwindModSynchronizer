@@ -1,5 +1,41 @@
 # Change Log
 
+## 0.11.1rc11 (Test build)
+
+- `Copy to packs…` only picks the settings a search finds, even right after you type it
+- Changing a setting back to its saved value no longer leaves it marked as unsaved
+- Saving a settings file that is linked between packs keeps the link
+- Mod Sync tells you when unsaved settings are dropped because their mod was removed
+- Fluffy's Realistic Skies is now in the catalog
+
+## 0.11.1rc10 (Test build)
+
+- Mods and their sections in `Config` can be collapsed by clicking their titles, or all at once with `Collapse all`
+- Titles in `Config` no longer lose their colors when the window isn't selected
+- Saving or discarding changes no longer jumps back to the top of the list
+- The window for copying settings is taller, with the packs below the settings
+
+## 0.11.1rc9 (Test build)
+
+- `Config` only shows settings for mods in the pack, not ones left behind by mods you removed
+- Each mod in `Config` has its own title with its sections underneath, and the title stays in view as you scroll
+- `Changed only` is now called `Different from default`
+- The window for copying settings shows packs and changes in separate columns
+
+## 0.11.1rc8 (Test build)
+
+### New
+
+- `Config` tab for changing the mod settings in a pack without starting the game
+- Search the settings of every mod in the pack, or show only the ones you changed with `Changed only`
+- `Copy to packs…` copies settings to your other packs. Right-click a setting to copy just that one
+- Right-click a mod in a pack and choose `Edit config` to open its settings
+
+## 0.11.1rc7 (Test build)
+
+- Automatic mod update checks work without a GitHub token again. They were often skipped when the shared release list was a few hours old
+- `Automatically check for mod updates` can be turned on or off without a token
+
 ## 0.11.1rc6 (Private Mac test build)
 
 - Runs on Macs with Sailwind installed through Steam in CrossOver, and can turn on the CrossOver setting that loads mods. See the Mac guide
