@@ -1066,10 +1066,31 @@ class Manager:
     def _downloaded_keys(self, pins: Iterable[PinnedMod]) -> dict[str, str | None]:
         return {pin.guid: self._downloaded_key(pin) for pin in pins}
 
-    def read_pack_plugins(self, pack_id: str) -> None:
-        """Read the plugins of every downloaded mod in the pack ahead of time, so dependency checks find them cached."""
+    def plugin_owners(self, pack_id: str) -> dict[str, str]:
+        """Map each case-folded plugin GUID in the pack to the GUID of the pinned mod that contains it.
+
+        This reads every downloaded mod the first time, so running it ahead also speeds up dependency checks.
+        """
         pins = self.packs.get(pack_id).mods
-        self._pack_providers(pins, self._downloaded_keys(pins))
+        keys = self._downloaded_keys(pins)
+        owners = {guid: owner.pin_guid for guid, owner in self._pack_providers(pins, keys).items()}
+        plugins_dir = self.packs.plugins_dir(pack_id)
+        for pin in pins:
+            if keys[pin.guid] is None:
+                # The download can be cleared while the mod stays installed in the pack.
+                for name in pin.plugin_folders:
+                    for plugin in self._installed_plugins(plugins_dir / name):
+                        owners.setdefault(plugin.guid.casefold(), pin.guid)
+        return owners
+
+    def _installed_plugins(self, folder: Path) -> list[PluginMetadata]:
+        try:
+            cache_key = (str(folder), "", folder.stat().st_mtime_ns)
+        except OSError:
+            return []
+        if cache_key not in self._plugin_cache:
+            self._plugin_cache[cache_key] = folder_plugins(folder)
+        return self._plugin_cache[cache_key]
 
     def dependents(self, pack_id: str, guid: str, *, enabled_only: bool = False) -> list[str]:
         """Return the pins that depend on ``guid``, directly or through other pins, to offer removing or disabling.

@@ -2160,7 +2160,7 @@ def test_read_plugins_follow_a_new_download_of_the_same_version(paths: AppPaths,
     pack = manager.packs.create("Deps")
     manager.add_library_mod_to_pack(pack.id, "com.example.api", "1.0.0")
     manager.add_library_mod_to_pack(pack.id, "com.example.consumer", "1.0.0")
-    manager.read_pack_plugins(pack.id)
+    manager.plugin_owners(pack.id)
     assert manager.dependents(pack.id, "com.example.api") == ["com.example.consumer"]
 
     # The same release downloaded again no longer needs the API.

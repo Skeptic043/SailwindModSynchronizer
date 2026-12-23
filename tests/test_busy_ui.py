@@ -890,6 +890,7 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
         assert window.windowTitle().startswith("Sailwind Mod Synchronizer")
         assert [window.tabs.tabText(index) for index in range(window.tabs.count())] == [
             "Pack",
+            "Config",
             "Catalog",
         ]
         downloads_menu = next(
@@ -1228,7 +1229,7 @@ def test_pack_view_shows_associate_when_repo_missing() -> None:
         menu = view._menu_for_guid("local.stickyfix")
         assert menu is not None
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Add Repository", "Import", "Remove"]
+        assert items == ["Add Repository", "Import", "Edit config", "Remove"]
         found: list[str] = []
         view.find_repo_requested.connect(found.append)
         next(action for action in menu.actions() if action.text() == "Add Repository").trigger()
@@ -1264,7 +1265,7 @@ def test_pack_view_context_menu_moves_github_off_row(monkeypatch) -> None:
         menu = view._menu_for_guid("com.example.mod")
         assert menu is not None
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Skip version v1.2.0", "Pause updates", "Remove"]
+        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Skip version v1.2.0", "Pause updates", "Edit config", "Remove"]
         github = next(action for action in menu.actions() if action.text() == "Open GitHub in Browser")
         update = next(action for action in menu.actions() if action.text() == "Update")
         assert update.isEnabled()

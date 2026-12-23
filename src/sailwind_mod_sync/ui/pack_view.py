@@ -81,6 +81,7 @@ class PackView(QWidget):
     find_repo_requested = Signal(str)
     show_in_catalog_requested = Signal(str)
     remove_requested = Signal(str)
+    edit_config_requested = Signal(str)
     version_requested = Signal(str, str, str)
     browse_versions_requested = Signal(str)
 
@@ -630,6 +631,9 @@ class PackView(QWidget):
                 preference(f"Skip version {state.target}", skip=state.target)
             if repo or in_catalog:
                 preference("Pause updates", pause=True)
+        edit_config = menu.addAction("Edit config")
+        edit_config.setEnabled(editable)
+        edit_config.triggered.connect(lambda _=False, value=guid: self.edit_config_requested.emit(value))
         remove = menu.addAction("Remove")
         remove.setEnabled(editable)
         remove.triggered.connect(lambda _=False, value=guid: self.remove_requested.emit(value))
