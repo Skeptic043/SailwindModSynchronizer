@@ -1,5 +1,10 @@
 # Change Log
 
+## 0.11.1rc7 (Test build)
+
+- Automatic mod update checks work without a GitHub token again. They were often skipped when the shared release list was a few hours old
+- `Automatically check for mod updates` can be turned on or off without a token
+
 ## 0.11.1rc6 (Private Mac test build)
 
 - Runs on Macs with Sailwind installed through Steam in CrossOver, and can turn on the CrossOver setting that loads mods. See the Mac guide

@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pytest
 
 from sailwind_mod_sync.catalog.release_index import (
     fetch_release_index,
@@ -332,3 +333,64 @@ def test_release_date_matches_catalog_version_and_survives_scan(manager, paths, 
     cache.unlink()
     assert build_catalog(paths, [replace(entry, published_at="")], [])[0].published_at == release.published_at
     assert not build_catalog(paths, [replace(entry, latest_raw="v3.0.0", published_at="")], [])[0].published_at
+
+
+@pytest.mark.parametrize(
+    ("token", "age_hours", "from_index"),
+    [
+        ("", 8, True),  # GitHub often rebuilds the index many hours apart
+        ("", 25, False),
+        ("token", 2, True),
+        ("token", 8, False),  # a token can get newer results from GitHub itself
+    ],
+)
+def test_index_age_accepted_by_update_scan_depends_on_token(
+    paths: AppPaths, monkeypatch, token: str, age_hours: int, from_index: bool
+) -> None:
+    repos = [f"https://github.com/owner/mod{i}" for i in range(15)]
+    index = merge_release_index(
+        None,
+        {repo: (_release("v2.0.0"), None) for repo in repos},
+        repos,
+        now=datetime.now(timezone.utc) - timedelta(hours=age_hours),
+    )
+    asked: list[str] = []
+
+    def live(_http, urls, **_kwargs):
+        asked.extend(urls)
+        return {url.lower(): (_release("v3.0.0"), None) for url in urls}
+
+    monkeypatch.setattr("sailwind_mod_sync.manager.batch_latest_releases", live)
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=index)))
+    manager = Manager(paths=paths, config=AppConfig(), http=HttpClient(token=token, client=client))
+    manager.catalog = [
+        CatalogEntry(
+            repo=repo, guids=[repo], primary_guid=repo, name=repo,
+            latest_raw="v1.0.0", latest_version="1.0.0", available=True,
+        )
+        for repo in repos
+    ]
+    try:
+        manager.scan_updates(live=True, use_index=True)
+    finally:
+        manager.close()
+        client.close()
+
+    assert asked == (repos if token and not from_index else [])
+    assert manager.last_update_scan_skipped == (15 if not token and not from_index else 0)
+    expected = "v2.0.0" if from_index else ("v3.0.0" if token else "v1.0.0")
+    assert {entry.latest_raw for entry in manager.catalog} == {expected}
+
+
+def test_automatic_mod_checks_can_be_changed_without_a_token(paths: AppPaths, monkeypatch) -> None:
+    from PySide6.QtWidgets import QApplication
+    from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _app = QApplication.instance() or QApplication([])
+    config = AppConfig()
+    dialog = SettingsDialog(config, paths)
+    assert dialog.auto_scan.isEnabled()
+    dialog.auto_scan.setChecked(False)
+    dialog.apply_to(config)
+    assert config.auto_scan_mods is False
