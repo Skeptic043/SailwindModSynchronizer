@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from sailwind_mod_sync.constants import DEFAULT_GAME_PATH, GAME_EXE_NAME, STEAM_APP_ID
@@ -14,15 +15,13 @@ def detect_game_path() -> Path | None:
     default = Path(DEFAULT_GAME_PATH)
     if default.is_file() or (default / GAME_EXE_NAME).exists():
         return _as_game_dir(default)
-    steam_root = _steam_install_path()
-    if steam_root:
-        for library in _steam_libraries(steam_root):
-            common = library / "steamapps" / "common" / "Sailwind"
-            candidates.append(common)
-            acf = library / "steamapps" / f"appmanifest_{STEAM_APP_ID}.acf"
-            install_dir = _acf_installdir(acf)
-            if install_dir:
-                candidates.append(library / "steamapps" / "common" / install_dir)
+    for library in steam_libraries():
+        common = library / "steamapps" / "common" / "Sailwind"
+        candidates.append(common)
+        acf = library / "steamapps" / f"appmanifest_{STEAM_APP_ID}.acf"
+        install_dir = _acf_installdir(acf)
+        if install_dir:
+            candidates.append(library / "steamapps" / "common" / install_dir)
     for candidate in candidates:
         game = _as_game_dir(candidate)
         if game:
@@ -36,7 +35,14 @@ def steam_root() -> Path | None:
 
 
 def steam_libraries() -> list[Path]:
-    """Every Steam library folder on this machine, the main Steam folder first."""
+    """Every Steam library folder on this machine, the main Steam folder first.
+
+    On a Mac these are the libraries of the Windows Steam in each CrossOver bottle.
+    """
+    if sys.platform == "darwin":
+        from sailwind_mod_sync.game import crossover
+
+        return crossover.steam_libraries()
     steam_root = _steam_install_path()
     return _steam_libraries(steam_root) if steam_root else []
 

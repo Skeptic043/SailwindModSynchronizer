@@ -20,6 +20,7 @@ def installed(tmp_path, monkeypatch):
 @pytest.fixture
 def linux(tmp_path, monkeypatch):
     monkeypatch.setattr(autostart, "on_windows", lambda: False)
+    monkeypatch.setattr("sys.platform", "linux")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     return tmp_path / "config" / "autostart" / autostart.DESKTOP_FILE
 
@@ -43,6 +44,7 @@ def test_linux_entry_round_trips_with_and_without_tray(installed, linux) -> None
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows registry")
 def test_windows_run_value_round_trips(installed, monkeypatch) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
     import winreg
 
     test_key = r"Software\SailwindModSynchronizerTests\Run"
@@ -156,6 +158,7 @@ def test_desktop_exec_round_trips_awkward_paths() -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows registry")
 def test_task_manager_disable_counts_as_off_until_ticked_again(installed, monkeypatch) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
     import winreg
 
     root = r"Software\SailwindModSynchronizerTests"

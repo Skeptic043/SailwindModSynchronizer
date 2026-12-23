@@ -111,6 +111,8 @@ LINUX_ASSET_SUFFIX = "linux-x86_64.tar.gz"
 def pick_update_asset(assets: list[ReleaseAsset], *, windows: bool | None = None) -> ReleaseAsset | None:
     """The release download for this platform: the Windows zip, or the Linux tarball."""
     if windows is None:
+        if sys.platform == "darwin":
+            return None  # Mac updates are downloaded by hand.
         windows = on_windows()
     if not windows:
         return next(
@@ -122,7 +124,8 @@ def pick_update_asset(assets: list[ReleaseAsset], *, windows: bool | None = None
         )
     zips = [
         asset for asset in assets
-        if asset.name.lower().endswith(".zip") and asset.download_url and "linux" not in asset.name.lower()
+        if asset.name.lower().endswith(".zip") and asset.download_url
+        and not any(other in asset.name.lower() for other in ("linux", "macos"))
     ]
     if not zips:
         return None

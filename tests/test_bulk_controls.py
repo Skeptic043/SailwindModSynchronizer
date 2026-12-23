@@ -1199,6 +1199,7 @@ def test_launch_option_dialog_copies_and_remembers_choice():
 
 
 def test_play_asks_about_proton_launch_option_only_when_needed(window, manager, monkeypatch):
+    monkeypatch.setattr("sys.platform", "linux")
     from sailwind_mod_sync.ui import main_window as main_window_module
 
     app, window = window
@@ -1240,6 +1241,7 @@ def test_play_asks_about_proton_launch_option_only_when_needed(window, manager, 
 
 
 def test_play_can_set_the_proton_prefix_override_after_consent(window, manager, monkeypatch, tmp_path):
+    monkeypatch.setattr("sys.platform", "linux")
     from sailwind_mod_sync.ui import main_window as main_window_module
 
     app, window = window

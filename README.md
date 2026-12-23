@@ -10,6 +10,8 @@ Mods come from [ModVersionChecker](https://github.com/bryon82/SailwindModVersion
 
 **Linux and Steam Deck:** download `SailwindModSynchronizer-<version>-linux-x86_64.tar.gz`. See the [Linux and Steam Deck guide](docs/linux.md) for setup, getting mods to load through Proton, and Game Mode.
 
+**Mac:** runs with Sailwind in CrossOver. See the [Mac guide](docs/macos.md).
+
 ## Managing mods
 
 - Pick or create a ModPack on the left, then add mods to it with **Add to pack** on the **Catalog** tab. Right-click a mod and choose **Show Details** for more about it.
@@ -25,7 +27,7 @@ The catalog refreshes in the background once a day (this can be disabled in the 
 
 ### Files and cache
 
-Settings, the mod library and ModPack folders live in `%LOCALAPPDATA%\SailwindModSynchronizer` on Windows, or `~/.local/share/SailwindModSynchronizer` (`$XDG_DATA_HOME`) on Linux. Set `SAILWIND_MOD_SYNC_HOME` to use another folder.
+Settings, the mod library and ModPack folders live in `%LOCALAPPDATA%\SailwindModSynchronizer` on Windows, or `~/.local/share/SailwindModSynchronizer` (`$XDG_DATA_HOME`) on Linux, or `~/Library/Application Support/SailwindModSynchronizer` on a Mac. Set `SAILWIND_MOD_SYNC_HOME` to use another folder.
 
 **Tools → Clear cache…** deletes what the app can download again: catalogs, update checks, downloaded mods, BepInEx packs and app updates. Packs, their mod settings, your own catalog entries and backups are kept, and so are mods imported from files unless you tick **Also delete mods imported from files**. Packs download their mods again on the next **Play**.
 
@@ -41,7 +43,7 @@ BepInEx comes from Thunderstore **BepInExPack**, and mods from GitHub and GitLab
 
 ## Running from source
 
-The app is written in Python with Qt (PySide6). It needs Python 3.11+ and a Sailwind install (Steam appid `1764530`), on Windows or on Linux through Proton.
+The app is written in Python with Qt (PySide6). It needs Python 3.11+ and a Sailwind install (Steam appid `1764530`), on Windows, on Linux through Proton, or on a Mac through CrossOver.
 
 ```powershell
 py -3 -m venv .venv

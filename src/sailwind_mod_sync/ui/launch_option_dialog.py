@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -70,6 +71,53 @@ class LaunchOptionDialog(QDialog):
 
     def _choose_prefix(self) -> None:
         self.chose_prefix = True
+        self.accept()
+
+    @property
+    def stop_reminding(self) -> bool:
+        return self.stop_reminding_box.isChecked()
+
+
+class CrossOverSettingDialog(QDialog):
+    """Shown before Play on a Mac when Sailwind's CrossOver bottle won't let Doorstop load."""
+
+    def __init__(self, bottle: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("One CrossOver setting for mods")
+        text = QLabel(
+            f"The CrossOver bottle {bottle} needs one setting so BepInEx can load your mods. "
+            "Without it, Sailwind starts without mods."
+        )
+        text.setTextFormat(Qt.TextFormat.PlainText)
+        text.setWordWrap(True)
+        note = QLabel(
+            "This sets the winhttp library to native, builtin for Sailwind only. "
+            "You can remove it in Settings, under Advanced."
+        )
+        note.setWordWrap(True)
+        self.stop_reminding_box = QCheckBox("Don't remind me again")
+
+        self.chose_setting = False
+        buttons = QDialogButtonBox()
+        cancel = buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
+        play = buttons.addButton("Play anyway", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.add_button = buttons.addButton("Add setting", QDialogButtonBox.ButtonRole.AcceptRole)
+        cancel.setAutoDefault(False)
+        play.setAutoDefault(False)
+        self.add_button.setDefault(True)
+        self.add_button.clicked.connect(self._choose_setting)
+        play.clicked.connect(self.accept)
+        cancel.clicked.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(text)
+        layout.addWidget(note)
+        layout.addWidget(self.stop_reminding_box)
+        layout.addWidget(buttons)
+        self.resize(520, 180)
+
+    def _choose_setting(self) -> None:
+        self.chose_setting = True
         self.accept()
 
     @property

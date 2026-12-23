@@ -1,5 +1,41 @@
 # Change Log
 
+## 0.11.1rc6 (Private Mac test build)
+
+- Runs on Macs with Sailwind installed through Steam in CrossOver, and can turn on the CrossOver setting that loads mods. See the Mac guide
+
+## 0.11.1rc5 (Private test build)
+
+- Exported packs no longer include the versions you skipped or the mods you paused, so the people you share a pack with still get updates.
+- A skipped or paused mod that isn't downloaded yet now shows Download instead of a greyed-out Update.
+- Saying No to updating a skipped or paused dependency during Update all is no longer listed as a failed update.
+- Gallus Refit installs from its Thunderstore ZIP, so its plugins and hull files stay together.
+
+## 0.11.1rc4 (Private test build)
+
+- Last updated now shows dates as YYYY/MM/DD. Click the heading to sort by release date.
+- The catalog uses a softer tint for mods in your pack.
+
+## 0.11.1rc3 (Private test build)
+
+- Hover over a mod name or installed version in your pack to see its history. The Last changed column has been removed.
+- In the catalog, Last updated shows when the listed release was published. A dash means the date is unavailable.
+- Pack and Repository now have separate columns. Right-click a heading to hide the browser buttons.
+- Skipping a release disables Update until you stop skipping it or a newer release becomes available.
+
+## 0.11.1rc2 (Private test build)
+
+- Last changed no longer covers the other headings when you open a pack with an older column layout. You can drag it like the other headings. Update and Remove now sit under Actions.
+- Pausing updates disables Update until you resume.
+- Hover over a mod name or installed version to see its dates. Mods added before tracking began show “Not recorded” for the date added.
+
+## 0.11.1rc1 (Private test build)
+
+- Right-click a mod in your pack to skip one version or pause updates until you resume them. Update all respects your choice in each pack.
+- Hover over the installed version to see when you added the mod and last changed versions. To sort by date, right-click a column heading and turn on Last changed. Older packs may have unknown dates.
+- Mods already in your pack stand out more in the catalog.
+- Add GitHub repo now keeps the plugin folder separate from the display name. This fixes cases where installing one mod from a ZIP also installed another.
+
 ## 0.11.0 (2026-12-14)
 
 - **Import Mod DLL/ZIP** also takes `.7z` and `.rar` files, and mods released on GitHub only as `.7z` or `.rar` can be installed and updated. RAR needs `bsdtar`, which Windows 10 (1803 and later), Windows 11 and SteamOS include; if it's missing, the app links to a help page.

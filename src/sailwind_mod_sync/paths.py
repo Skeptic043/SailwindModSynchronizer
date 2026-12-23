@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -11,6 +12,8 @@ def default_data_root() -> Path:
     local = os.environ.get("LOCALAPPDATA")
     if local:
         return Path(local) / "SailwindModSynchronizer"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "SailwindModSynchronizer"
     if os.name != "nt":
         data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
         return Path(data_home) / "SailwindModSynchronizer"

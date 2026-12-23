@@ -48,18 +48,19 @@ def redact_log(text: str, home: Path | None = None) -> str:
     return text
 
 
-def latest_player_log() -> Path:
-    return default_player_data_dir() / "Player.log"
+def latest_player_log(game_dir: Path | None = None) -> Path:
+    return default_player_data_dir(game_dir) / "Player.log"
 
 
 def export_logs(
     dest: Path, *, bepinex_log: Path,
     manager_log: Path, player_log: Path | None = None, home: Path | None = None,
+    game_dir: Path | None = None,
 ) -> LogExportResult:
     """Export only available explicit logs, redacted, replacing the destination after success."""
     sources = {
         "LogOutput.log": bepinex_log,
-        "Player.log": player_log if player_log is not None else latest_player_log(),
+        "Player.log": player_log if player_log is not None else latest_player_log(game_dir),
         "manager.log": manager_log,
     }
     dest = dest.resolve()

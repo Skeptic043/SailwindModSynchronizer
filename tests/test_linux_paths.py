@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ def test_data_root_prefers_explicit_home(monkeypatch, tmp_path: Path) -> None:
     assert paths_module.default_data_root() == (tmp_path / "custom").resolve()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="XDG folders are the Linux default")
+@pytest.mark.skipif(sys.platform != "linux", reason="XDG folders are the Linux default")
 def test_data_root_uses_xdg_data_home_on_linux(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("SAILWIND_MOD_SYNC_HOME", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
@@ -32,7 +33,7 @@ def test_proton_saves_candidates_cover_every_library(tmp_path: Path) -> None:
     assert found == [home_lib / tail, sd_card / tail]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Proton save folders only apply off Windows")
+@pytest.mark.skipif(sys.platform != "linux", reason="Proton save folders are only on Linux")
 def test_default_saves_dir_finds_the_existing_proton_prefix(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("SAILWIND_SAVES_DIR", raising=False)
     home_lib = tmp_path / "Steam"

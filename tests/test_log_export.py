@@ -62,6 +62,7 @@ def test_export_failure_preserves_destination_and_cleans_temporary(tmp_path, mon
 def test_player_log_uses_native_data_directory_even_with_save_override(tmp_path, monkeypatch):
     from sailwind_mod_sync.game import saves
 
+    monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setattr(saves, "os", SimpleNamespace(
         name="nt", environ={"SAILWIND_SAVES_DIR": str(tmp_path / "custom-saves")},
@@ -75,6 +76,7 @@ def test_player_log_uses_native_data_directory_even_with_save_override(tmp_path,
 def test_player_log_uses_proton_lookup_independently_of_save_override(tmp_path, monkeypatch, prefix):
     from sailwind_mod_sync.game import detect, saves
 
+    monkeypatch.setattr("sys.platform", "linux")
     libraries = [] if prefix == "no-libraries" else [tmp_path / "home-library", tmp_path / "sd-card"]
     candidates = saves.proton_saves_candidates(libraries)
     if prefix in ("home", "sd-card"):

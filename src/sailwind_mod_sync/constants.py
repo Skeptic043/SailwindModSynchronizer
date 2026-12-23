@@ -3,7 +3,7 @@ GAME_EXE_NAME = "Sailwind.exe"
 DEFAULT_GAME_PATH = r"D:\SteamLibrary\steamapps\common\Sailwind"
 
 APP_NAME = "Sailwind Mod Synchronizer"
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.11.1rc6"
 APP_REPO = "https://github.com/foxyv/SailwindModSynchronizer"
 # Help for people whose system can't open .rar mods (no bsdtar).
 RAR_HELP_URL = f"{APP_REPO}/blob/master/docs/rar.md"
@@ -13,10 +13,8 @@ APP_CATALOG_BRANCH = "master"
 APP_CATALOG_MODLIST_PATH = "catalog/ModList.json"
 APP_CATALOG_VERSIONS_PATH = "catalog/release_versions.json"
 APP_RELEASE_INDEX_PATH = "release-index.json"
-# With a GitHub token, repositories the index checked longer ago than this are looked up on GitHub instead.
+# The index is rebuilt every 2 hours by default; allow for late scheduled runs.
 RELEASE_INDEX_MAX_AGE_SECONDS = 3 * 60 * 60
-# Without a token the index is the main source, and GitHub often starts its scheduled rebuilds many hours late.
-TOKENLESS_INDEX_MAX_AGE_SECONDS = 24 * 60 * 60
 TOKENLESS_FALLBACK_MAX_REPOS = 10
 GITHUB_NEW_TOKEN_URL = (
     "https://github.com/settings/tokens/new?description=Sailwind+Mod+Synchronizer"

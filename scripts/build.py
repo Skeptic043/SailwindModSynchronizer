@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -36,6 +38,9 @@ SHORTCUT_NAME = "Sailwind Mod Synchronizer.lnk"
 DIST_DIR = REPO_ROOT / "dist" / EXE_NAME
 BUILD_DIR = REPO_ROOT / "build"
 LINUX_ARCHIVE_SUFFIX = "linux-x86_64.tar.gz"
+# The oldest macOS that current PySide6 packages support.
+MACOS_MINIMUM = "14.0"
+MACOS_BUNDLE_ID = "io.github.foxyv.sailwindmodsynchronizer"
 LINUX_LAUNCHER = "sailwind-mod-sync"
 LINUX_DESKTOP_INSTALLER = "install-desktop-entry.sh"
 SIGN_EXTENSIONS = {".exe", ".dll", ".pyd"}
@@ -129,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
 
     _ensure_build_deps()
     write_ico(PNG_ICON, ICO_ICON)
+    if sys.platform == "darwin":
+        return _main_macos(args)
     if os.name != "nt":
         return _main_linux(args)
     if exe_in_use(DIST_DIR / f"{EXE_NAME}.exe"):
@@ -158,6 +165,35 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_shortcut:
         shortcut = create_desktop_shortcut(exe, DIST_DIR / "icon.ico")
         print(f"Desktop shortcut: {shortcut}")
+    return 0
+
+
+def _main_macos(args: argparse.Namespace) -> int:
+    _run_pyinstaller(windowed=True, clean=args.release)
+    app = REPO_ROOT / "dist" / f"{EXE_NAME}.app"
+    if not app.is_dir():
+        raise SystemExit(f"PyInstaller did not produce {app}")
+    info = app / "Contents" / "Info.plist"
+    with info.open("rb") as handle:
+        values = plistlib.load(handle)
+    values.update(
+        CFBundleDisplayName="Sailwind Mod Synchronizer",
+        CFBundleShortVersionString=_app_version(),
+        CFBundleVersion=_app_version(),
+        LSMinimumSystemVersion=MACOS_MINIMUM,
+    )
+    with info.open("wb") as handle:
+        plistlib.dump(values, handle)
+    # Editing Info.plist breaks PyInstaller's own ad-hoc signature, and Apple silicon won't run without one.
+    subprocess.check_call(["codesign", "--force", "--deep", "--sign", "-", str(app)])
+    print(f"Built {app}")
+    if args.release:
+        arch = "apple-silicon" if platform.machine() == "arm64" else "intel"
+        archive = REPO_ROOT / "dist" / f"{EXE_NAME}-{_app_version()}-macos-{arch}.zip"
+        archive.unlink(missing_ok=True)
+        # ditto keeps the links and executable bits that a plain zip drops.
+        subprocess.check_call(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
+        print(f"Release archive {archive}")
     return 0
 
 
@@ -517,6 +553,8 @@ def pyinstaller_args(*, windowed: bool, clean: bool) -> list[str]:
             str(REPO_ROOT / "src" / "sailwind_mod_sync" / "__main__.py"),
         ]
     )
+    if sys.platform == "darwin":
+        args.extend(["--osx-bundle-identifier", MACOS_BUNDLE_ID])
     for module in QT_EXCLUDES:
         args.extend(["--exclude-module", module])
     return args

@@ -54,6 +54,7 @@ def test_update_check_due_empty_and_old() -> None:
 
 
 def test_find_app_update_returns_newer(monkeypatch) -> None:
+    monkeypatch.setattr("sys.platform", "win32")
     release = RemoteRelease(
         tag="v0.2.0",
         name="v0.2.0",
@@ -272,6 +273,7 @@ def test_pick_update_asset_never_crosses_platforms() -> None:
 
 
 def test_linux_update_is_offered_but_not_installed_automatically(monkeypatch) -> None:
+    monkeypatch.setattr("sys.platform", "linux")
     release = RemoteRelease(
         tag="v0.6.0",
         name="Sailwind Mod Synchronizer 0.6.0",

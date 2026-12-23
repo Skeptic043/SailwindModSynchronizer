@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
@@ -15,6 +16,13 @@ from sailwind_mod_sync.paths import AppPaths
 def no_real_xdg_open(monkeypatch):
     # On Linux, links.open_web_url runs xdg-open itself; never launch a real browser from tests.
     monkeypatch.setattr("sailwind_mod_sync.ui.links._xdg_open", lambda url: None)
+
+
+@pytest.fixture(autouse=True)
+def no_crossover_lookup(monkeypatch):
+    # Tests use plain folders as the game folder; test_crossover.py covers real bottle layouts.
+    if sys.platform == "darwin":
+        monkeypatch.setattr("sailwind_mod_sync.game.crossover.path_for_game", lambda path, game_dir: str(path))
 
 
 @pytest.fixture

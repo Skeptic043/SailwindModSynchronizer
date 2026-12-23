@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +29,12 @@ class SaveRestoreResult(RestoreResult):
     safety_backup: Path | None = None
 
 
-def default_player_data_dir() -> Path:
+def default_player_data_dir(game_dir: Path | None = None) -> Path:
+    if sys.platform == "darwin":
+        from sailwind_mod_sync.game import crossover
+
+        # With no bottle yet, this is where a native build would keep its data.
+        return crossover.saves_dir(game_dir) or Path.home() / "Library/Application Support" / SAVES_COMPANY / SAVES_PRODUCT
     if os.name != "nt":
         candidates = proton_saves_candidates()
         for candidate in candidates:
@@ -39,11 +45,11 @@ def default_player_data_dir() -> Path:
     return Path.home() / "AppData" / "LocalLow" / SAVES_COMPANY / SAVES_PRODUCT
 
 
-def default_saves_dir() -> Path:
+def default_saves_dir(game_dir: Path | None = None) -> Path:
     env = os.environ.get("SAILWIND_SAVES_DIR")
     if env:
         return Path(env).expanduser().resolve()
-    return default_player_data_dir()
+    return default_player_data_dir(game_dir)
 
 
 def proton_saves_candidates(libraries: list[Path] | None = None) -> list[Path]:
