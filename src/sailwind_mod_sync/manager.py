@@ -37,7 +37,10 @@ from sailwind_mod_sync.catalog.mvc import build_catalog, find_entry, load_cached
 from sailwind_mod_sync.catalog.release_index import fetch_release_index, fresh_index_releases
 from sailwind_mod_sync.catalog.scanned import store_scanned_versions
 from sailwind_mod_sync.config import AppConfig, load_config, save_config
-from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION, REPLACED_FOLDERS_DIR, TOKENLESS_FALLBACK_MAX_REPOS
+from sailwind_mod_sync.constants import (
+    DEFAULT_BEPINEX_VERSION, RELEASE_INDEX_MAX_AGE_SECONDS, REPLACED_FOLDERS_DIR, TOKENLESS_FALLBACK_MAX_REPOS,
+    TOKENLESS_INDEX_MAX_AGE_SECONDS,
+)
 from sailwind_mod_sync.game.backup import BackupResult, RestoreResult, backup_bepinex_folder, inspect_bepinex_zip, restore_bepinex_folder
 from sailwind_mod_sync.game.saves import (
     SaveRestoreResult,
@@ -348,7 +351,8 @@ class Manager:
             remaining_urls = list(repo_urls)
             if use_index and remaining_urls:
                 index = fetch_release_index(self.http, self.paths, progress=progress)
-                indexed = fresh_index_releases(index, remaining_urls)
+                max_age = RELEASE_INDEX_MAX_AGE_SECONDS if self.http.token else TOKENLESS_INDEX_MAX_AGE_SECONDS
+                indexed = fresh_index_releases(index, remaining_urls, max_age_seconds=max_age)
                 indexed_keys.update(indexed)
                 fetched.update(indexed)
                 remaining_urls = [url for url in remaining_urls if url.lower() not in fetched]
