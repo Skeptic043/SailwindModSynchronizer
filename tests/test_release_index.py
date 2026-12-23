@@ -282,37 +282,6 @@ def test_scan_updates_with_index_does_not_regress_newer_known_versions(paths: Ap
     assert not paths.scanned_versions_file.exists()
 
 
-def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPaths, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "sailwind_mod_sync.manager.latest_releases",
-        lambda _h, _url, **_kw: (_release("v1.5.0"), None),
-    )
-    client = httpx.Client(transport=httpx.MockTransport(lambda _req: httpx.Response(404)))
-    http = HttpClient(token="", client=client)
-    manager = Manager(paths=paths, config=AppConfig(), http=http)
-    manager.catalog = [
-        CatalogEntry(
-            repo="https://github.com/alice/catalogmod",
-            guids=["com.alice.catalogmod"],
-            primary_guid="com.alice.catalogmod",
-            name="CatalogMod",
-            latest_raw="v2.0.0",
-            latest_version="2.0.0",
-            prerelease_raw="v3.0.0-beta",
-            available=True,
-        ),
-    ]
-    try:
-        latest = manager.scan_updates(live=True, use_index=False)
-    finally:
-        manager.close()
-        client.close()
-
-    assert latest["com.alice.catalogmod"] == "v1.5.0"
-    assert manager.catalog[0].latest_raw == "v1.5.0"
-    assert manager.catalog[0].prerelease_raw == ""
-
-
 @pytest.mark.parametrize(
     ("token", "age_hours", "from_index"),
     [
@@ -372,3 +341,35 @@ def test_automatic_mod_checks_can_be_changed_without_a_token(paths: AppPaths, mo
     dialog.auto_scan.setChecked(False)
     dialog.apply_to(config)
     assert config.auto_scan_mods is False
+
+
+def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPaths, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sailwind_mod_sync.manager.latest_releases",
+        lambda _h, _url, **_kw: (_release("v1.5.0"), None),
+    )
+    client = httpx.Client(transport=httpx.MockTransport(lambda _req: httpx.Response(404)))
+    http = HttpClient(token="", client=client)
+    manager = Manager(paths=paths, config=AppConfig(), http=http)
+    manager.catalog = [
+        CatalogEntry(
+            repo="https://github.com/alice/catalogmod",
+            guids=["com.alice.catalogmod"],
+            primary_guid="com.alice.catalogmod",
+            name="CatalogMod",
+            latest_raw="v2.0.0",
+            latest_version="2.0.0",
+            prerelease_raw="v3.0.0-beta",
+            available=True,
+        ),
+    ]
+    try:
+        latest = manager.scan_updates(live=True, use_index=False)
+    finally:
+        manager.close()
+        client.close()
+
+    assert latest["com.alice.catalogmod"] == "v1.5.0"
+    assert manager.catalog[0].latest_raw == "v1.5.0"
+    assert manager.catalog[0].prerelease_raw == ""
+
