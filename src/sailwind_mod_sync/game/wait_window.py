@@ -3,6 +3,9 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from ctypes import wintypes
@@ -52,7 +55,7 @@ def sailwind_window_visible(
     must recognize the game by its window instead.
     """
     if os.name != "nt":
-        return linux_game_process_running()
+        return wine_game_process_running()
     return sailwind_window_hwnd(min_width=min_width, min_height=min_height) is not None
 
 
@@ -72,7 +75,7 @@ def game_process_running() -> bool:
     so it can tell when the game has really closed.
     """
     if os.name != "nt":
-        return linux_game_process_running(min_age=0.0)
+        return wine_game_process_running(min_age=0.0)
     psapi = ctypes.windll.psapi
     count = 4096
     while True:
@@ -94,6 +97,38 @@ def game_process_running() -> bool:
 
 LINUX_PROC = Path("/proc")
 LINUX_WINDOW_GRACE_SECONDS = 5.0
+
+
+def wine_game_process_running(*, min_age: float = LINUX_WINDOW_GRACE_SECONDS) -> bool:
+    """True when Sailwind.exe has been running under Proton or CrossOver for min_age seconds."""
+    if sys.platform == "darwin":
+        return mac_game_process_running(min_age=min_age)
+    return linux_game_process_running(min_age=min_age)
+
+
+# Wine shows the Windows path first, e.g. "C:\\...\\Sailwind\\Sailwind.exe -arg".
+_MAC_PROCESS_RE = re.compile(
+    rf"^[ \t]*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)[ \t]+(?:[^\n]*[\\/])?{re.escape(GAME_EXE_NAME)}(?=[\s\"']|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def mac_game_process_running(*, min_age: float, listing: str | None = None) -> bool:
+    """True when ps lists a Sailwind.exe process that is at least min_age seconds old."""
+    if listing is None:
+        try:
+            result = subprocess.run(
+                ["/bin/ps", "-axww", "-o", "etime=,command="], capture_output=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            log.warning("Could not list running processes", exc_info=True)
+            return False
+        listing = result.stdout.decode("utf-8", errors="replace")
+    for match in _MAC_PROCESS_RE.finditer(listing):
+        days, hours, minutes, seconds = (int(value or 0) for value in match.groups())
+        if ((days * 24 + hours) * 60 + minutes) * 60 + seconds >= min_age:
+            return True
+    return False
 
 
 def linux_game_process_running(

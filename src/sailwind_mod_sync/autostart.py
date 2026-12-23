@@ -20,8 +20,8 @@ DESKTOP_FILE = "sailwind-mod-sync.desktop"
 
 
 def supported() -> bool:
-    """Only a built copy has a stable command to start; a source checkout does not."""
-    return install_dir() is not None
+    """Only a built copy has a stable command to start; a source checkout does not. macOS isn't covered yet."""
+    return sys.platform != "darwin" and install_dir() is not None
 
 
 def app_command(*, tray: bool, folder: Path | None = None, windows: bool | None = None) -> list[str]:

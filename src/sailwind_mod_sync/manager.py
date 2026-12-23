@@ -51,7 +51,7 @@ from sailwind_mod_sync.game.bepinex import (
     DOORSTOP_CONFIG, doorstop_config_text, doorstop_installed, install_doorstop, pack_preloader,
     read_doorstop_config, write_doorstop_config,
 )
-from sailwind_mod_sync.game.wait_window import linux_game_process_running, window_exists_for_image
+from sailwind_mod_sync.game.wait_window import wine_game_process_running, window_exists_for_image
 from sailwind_mod_sync.game.detect import detect_game_path, resolve_game_dir
 from sailwind_mod_sync.game.launch import launch_modded, launch_vanilla
 from sailwind_mod_sync.game.plugin_metadata import PluginMetadata, folder_plugins, outside_dependencies
@@ -257,7 +257,7 @@ class Manager:
         return restore_bepinex_folder(archive, dest, progress=progress)
 
     def saves_dir(self) -> Path:
-        return default_saves_dir()
+        return default_saves_dir(self.game_dir())
 
     def backup_saves(
         self,
@@ -2121,12 +2121,14 @@ class Manager:
             return None
         pack = self.packs.get(pack_id)
         search = coop_dll_search_path(pack, self.packs.plugins_dir(pack_id)) if enabled else None
-        return doorstop_config_text(preloader if enabled else None, dll_search_path=search, enabled=enabled)
+        return doorstop_config_text(
+            preloader if enabled else None, dll_search_path=search, enabled=enabled, game_dir=self.game_dir(),
+        )
 
     def _sailwind_running(self) -> bool:
         if os.name == "nt":
             return window_exists_for_image(GAME_EXE_NAME)
-        return linux_game_process_running()
+        return wine_game_process_running()
 
     def install_pack(
         self, pack_id: str, progress: ProgressFn | None = None,

@@ -96,7 +96,7 @@ def test_export_logs_uses_selected_profile_and_reports_missing_sources(window, m
     source.write_text("synthetic chosen profile")
     destination = tmp_path / "selected-export"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(destination), "ZIP files (*.zip)"))
-    monkeypatch.setattr("sailwind_mod_sync.log_export.latest_player_log", lambda: tmp_path / "absent-player.log")
+    monkeypatch.setattr("sailwind_mod_sync.log_export.latest_player_log", lambda game_dir=None: tmp_path / "absent-player.log")
     summaries = []
     monkeypatch.setattr(QMessageBox, "information", lambda *args: summaries.append(args[-1]))
     window.export_logs_action.trigger()

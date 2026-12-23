@@ -1,5 +1,9 @@
 # Change Log
 
+## 0.11.1rc6 (Private Mac test build)
+
+- Runs on Macs with Sailwind installed through Steam in CrossOver, and can turn on the CrossOver setting that loads mods. See the Mac guide
+
 ## 0.11.1rc5 (Private test build)
 
 - Exported packs no longer include the versions you skipped or the mods you paused, so the people you share a pack with still get updates.

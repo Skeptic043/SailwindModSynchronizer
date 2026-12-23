@@ -217,10 +217,10 @@ def sailwind_prefix_registry(libraries: list[Path] | None = None) -> Path | None
     return next((path for path in prefix_registry_candidates(libraries) if path.is_file()), None)
 
 
-def _section_bounds(lines: list[str]) -> tuple[int, int] | None:
-    """Start (header line) and end (exclusive) of the global DllOverrides section."""
+def _section_bounds(lines: list[str], section: str = PREFIX_SECTION) -> tuple[int, int] | None:
+    """Start (header line) and end (exclusive) of a registry section, the global DllOverrides by default."""
     for index, line in enumerate(lines):
-        if line.startswith(PREFIX_SECTION):
+        if line.lower().startswith(section.lower()):
             end = index + 1
             while end < len(lines) and not lines[end].startswith("["):
                 end += 1
@@ -232,10 +232,10 @@ def _is_winhttp_value(line: str) -> bool:
     return line.strip().lower().startswith('"winhttp"=')
 
 
-def registry_has_winhttp_override(text: str) -> bool:
+def registry_has_winhttp_override(text: str, section: str = PREFIX_SECTION) -> bool:
     """True when the prefix registry already tells Wine to load the native winhttp.dll first."""
     lines = text.splitlines()
-    bounds = _section_bounds(lines)
+    bounds = _section_bounds(lines, section)
     if bounds is None:
         return False
     for line in lines[bounds[0] + 1:bounds[1]]:

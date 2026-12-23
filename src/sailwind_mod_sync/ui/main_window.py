@@ -7,6 +7,7 @@ from functools import wraps
 import logging
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -41,6 +42,7 @@ from sailwind_mod_sync.catalog.github import GitHubDownloadError, repo_short_nam
 from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.constants import APP_NAME, APP_REPO, APP_VERSION, CATALOG_REFRESH_HOURS, RAR_HELP_URL, REPLACED_FOLDERS_DIR
 from sailwind_mod_sync.game.backup import BackupError, inspect_bepinex_zip
+from sailwind_mod_sync.game import crossover
 from sailwind_mod_sync.game.proton import (
     PrefixChangeError,
     needs_winhttp_override,
@@ -63,7 +65,9 @@ from sailwind_mod_sync.ui.catalog_view import CatalogView
 from sailwind_mod_sync.ui.downloads_window import DownloadsWindow
 from sailwind_mod_sync.ui.hidden_mods_dialog import HiddenModsDialog
 from sailwind_mod_sync.ui.background_indicator import BackgroundIndicator
-from sailwind_mod_sync.ui.launch_option_dialog import LaunchOptionDialog, ProtonPrefixConsentDialog
+from sailwind_mod_sync.ui.launch_option_dialog import (
+    CrossOverSettingDialog, LaunchOptionDialog, ProtonPrefixConsentDialog,
+)
 from sailwind_mod_sync.ui.changelog_dialog import ChangelogDialog
 from sailwind_mod_sync.ui.export_dialog import ExportDialog, ExportKind
 from sailwind_mod_sync.ui.dependency_dialog import ask_dependencies, ask_dependents, ask_enable_required
@@ -76,7 +80,7 @@ from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
 from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.primary_plugin_dialog import ask_primary_plugin
-from sailwind_mod_sync.ui.progress_dialog import BusyDialog
+from sailwind_mod_sync.ui.progress_dialog import BusyDialog, wait_for
 from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button, pin_panel_button
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
 from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
@@ -2387,6 +2391,8 @@ class MainWindow(QMainWindow):
         """On Linux, point out a missing Doorstop launch option once, then get out of the way."""
         if not self.manager.config.warn_proton_launch_option:
             return True
+        if sys.platform == "darwin":
+            return self._confirm_crossover_setting()
         suggested = needs_winhttp_override()
         if suggested is None:
             return True
@@ -2398,6 +2404,38 @@ class MainWindow(QMainWindow):
         if accepted and dialog.chose_prefix:
             return self._set_proton_prefix_override()
         return accepted
+
+    def _confirm_crossover_setting(self) -> bool:
+        """On a Mac, offer to add the bottle's Doorstop setting when it's missing."""
+        game_dir = self.manager.game_dir()
+        if game_dir is None:
+            return True  # Play reports the missing game itself.
+        try:
+            bottle = crossover.bottle_for_game(game_dir)
+            if crossover.saved_winhttp_setting(bottle) or wait_for(
+                self, "CrossOver", "Checking the CrossOver bottle…", lambda: crossover.loads_mods(bottle),
+            ):
+                return True
+        except crossover.CrossOverError as exc:
+            # Only the check failed. If CrossOver itself is the problem, starting the game reports it.
+            log.warning("Could not check the CrossOver bottle: %s", exc)
+            return True
+        dialog = CrossOverSettingDialog(bottle.name, self)
+        accepted = bool(dialog.exec())
+        if dialog.stop_reminding:
+            self.manager.config.warn_proton_launch_option = False
+            self.manager.save_config()
+        if not accepted or not dialog.chose_setting:
+            return accepted
+        try:
+            wait_for(
+                self, "CrossOver", "Changing the CrossOver bottle…", lambda: crossover.set_winhttp_setting(bottle),
+            )
+        except crossover.CrossOverError as exc:
+            QMessageBox.warning(self, "CrossOver", str(exc))
+            return False
+        log.info("Set winhttp for Sailwind in the CrossOver bottle %s", bottle.name)
+        return True
 
     def _set_proton_prefix_override(self) -> bool:
         """Opt-in: set the winhttp override in Sailwind's Proton prefix after explicit consent."""
@@ -2793,6 +2831,7 @@ class MainWindow(QMainWindow):
                 dest,
                 bepinex_log=self.manager.packs.instance_dir(pack_id) / "BepInEx" / "LogOutput.log",
                 manager_log=self.manager.paths.log_file,
+                game_dir=self.manager.game_dir(),
             )
 
         def completed(result):

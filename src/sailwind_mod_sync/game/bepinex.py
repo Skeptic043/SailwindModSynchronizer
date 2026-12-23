@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 DOORSTOP_DLL = "winhttp.dll"
@@ -33,13 +34,23 @@ def pack_preloader(instance_dir: Path) -> Path:
     return instance_dir / "BepInEx" / "core" / "BepInEx.Preloader.dll"
 
 
+def _path_for_game(path: Path, game_dir: Path | None) -> str:
+    """The path as Doorstop reads it. On a Mac, Doorstop runs in a CrossOver bottle with Windows drives."""
+    if sys.platform == "darwin" and game_dir is not None:
+        from sailwind_mod_sync.game import crossover
+
+        return crossover.path_for_game(path, game_dir)
+    return str(path)
+
+
 def doorstop_config_text(
     preloader: Path | None = None,
     dll_search_path: Path | None = None,
     enabled: bool = True,
+    game_dir: Path | None = None,
 ) -> str:
-    target = str(preloader) if preloader else r"BepInEx\core\BepInEx.Preloader.dll"
-    override = str(dll_search_path) if dll_search_path is not None else ""
+    target = _path_for_game(preloader, game_dir) if preloader else r"BepInEx\core\BepInEx.Preloader.dll"
+    override = _path_for_game(dll_search_path, game_dir) if dll_search_path is not None else ""
     return (
         "[General]\n"
         f"enabled = {'true' if enabled else 'false'}\n"
@@ -59,7 +70,7 @@ def write_doorstop_config(
     dll_search_path: Path | None = None,
     enabled: bool = True,
 ) -> None:
-    content = doorstop_config_text(preloader, dll_search_path, enabled)
+    content = doorstop_config_text(preloader, dll_search_path, enabled, game_dir)
     (game_dir / DOORSTOP_CONFIG).write_text(content, encoding="utf-8")
 
 

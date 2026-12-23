@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -57,6 +59,8 @@ class UpdateDialog(QDialog):
         layout.addWidget(notes, 1)
         if not update.installable:
             hint = QLabel(
+                "On a Mac, download the new version from GitHub and replace the app in your Applications folder."
+                if sys.platform == "darwin" else
                 "Automatic install is available for the desktop app. "
                 "This copy can open the GitHub release instead."
             )

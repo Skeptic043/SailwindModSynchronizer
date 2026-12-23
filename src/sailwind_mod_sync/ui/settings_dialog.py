@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 from sailwind_mod_sync import autostart
 from sailwind_mod_sync.config import AppConfig
 from sailwind_mod_sync.constants import GITHUB_NEW_TOKEN_URL
+from sailwind_mod_sync.game import crossover, resolve_game_dir
 from sailwind_mod_sync.game.proton import (
     PrefixChangeError,
     prefix_has_winhttp_override,
@@ -32,6 +34,7 @@ from sailwind_mod_sync.game.proton import (
 )
 from sailwind_mod_sync.paths import AppPaths
 from sailwind_mod_sync.ui.links import open_web_url
+from sailwind_mod_sync.ui.progress_dialog import wait_for
 from sailwind_mod_sync.ui.tray import tray_available
 
 
@@ -94,7 +97,9 @@ class SettingsDialog(QDialog):
         self.remove_proton_setting = QPushButton("Remove Proton setting")
         self.remove_proton_setting.setToolTip("Undo the winhttp setting this app added to Sailwind's Proton files")
         self.remove_proton_setting.clicked.connect(self._remove_proton_setting)
-        if os.name != "nt":
+        if sys.platform == "darwin":
+            self._add_crossover_row(advanced, config)
+        elif os.name != "nt":
             proton_row = QVBoxLayout()
             proton_row.addWidget(self.warn_launch_option)
             if prefix_has_winhttp_override():
@@ -157,7 +162,10 @@ class SettingsDialog(QDialog):
         self.start_in_tray.setChecked(self._startup[1])
         if not autostart.supported():
             self.start_at_sign_in.setEnabled(False)
-            self.start_at_sign_in.setToolTip("Only the installed app can start when you sign in.")
+            self.start_at_sign_in.setToolTip(
+                "Add the app under System Settings > General > Login Items instead."
+                if sys.platform == "darwin" else "Only the installed app can start when you sign in."
+            )
         self.start_at_sign_in.toggled.connect(self._sync_start_in_tray)
         self.use_tray.toggled.connect(self._sync_start_in_tray)
         self._sync_start_in_tray()
@@ -207,6 +215,48 @@ class SettingsDialog(QDialog):
 
     def _open_github_token_page(self) -> None:
         open_web_url(GITHUB_NEW_TOKEN_URL, self)
+
+    def _add_crossover_row(self, advanced: QFormLayout, config: AppConfig) -> None:
+        self.warn_launch_option.setText("Remind me when Sailwind's CrossOver bottle can't load mods")
+        row = QVBoxLayout()
+        row.addWidget(self.warn_launch_option)
+        self._bottle = None
+        game_dir = resolve_game_dir(config.game_path)
+        try:
+            bottle = crossover.bottle_for_game(game_dir) if game_dir else None
+        except crossover.CrossOverError:
+            bottle = None
+        if bottle is not None and crossover.saved_winhttp_setting(bottle, sailwind_only=True):
+            self._bottle = bottle
+            self.remove_crossover_setting = QPushButton("Remove CrossOver setting")
+            self.remove_crossover_setting.setToolTip("Stop CrossOver from loading mods into Sailwind")
+            self.remove_crossover_setting.clicked.connect(self._remove_crossover_setting)
+            row.addWidget(self.remove_crossover_setting, 0, Qt.AlignmentFlag.AlignLeft)
+        advanced.addRow("CrossOver", row)
+
+    def _remove_crossover_setting(self) -> None:
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            "Remove CrossOver setting",
+            f"Remove the winhttp setting for Sailwind from the CrossOver bottle {self._bottle.name}? "
+            "Mods may not load without it.",
+            parent=self,
+        )
+        remove = box.addButton("Remove", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
+        box.exec()
+        if box.clickedButton() is not remove:
+            return
+        try:
+            wait_for(
+                self, "CrossOver", "Changing the CrossOver bottle…",
+                lambda: crossover.remove_winhttp_setting(self._bottle),
+            )
+        except crossover.CrossOverError as exc:
+            QMessageBox.warning(self, "Remove CrossOver setting", str(exc))
+            return
+        self.remove_crossover_setting.setEnabled(False)
+        self.remove_crossover_setting.setText("CrossOver setting removed")
 
     def _browse_game(self) -> None:
         start = self.game_path.text() or str(Path.home())

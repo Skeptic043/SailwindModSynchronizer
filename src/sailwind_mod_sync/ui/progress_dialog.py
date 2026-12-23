@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import threading
+from collections.abc import Callable
+
+from PySide6.QtCore import QEventLoop, QObject, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout, QWidget
 
@@ -8,7 +11,10 @@ from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout, QWidge
 class BusyDialog(QDialog):
     """Visible in-progress window that cannot be dismissed while work is running."""
 
-    def __init__(self, parent: QWidget | None, title: str, message: str) -> None:
+    def __init__(
+        self, parent: QWidget | None, title: str, message: str,
+        hint: str = "Keep this window open. The first GitHub download can take a minute.",
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
@@ -27,7 +33,7 @@ class BusyDialog(QDialog):
         self._bar.setTextVisible(False)
         self._bar.setMinimumHeight(18)
 
-        self._hint = QLabel("Keep this window open. The first GitHub download can take a minute.")
+        self._hint = QLabel(hint)
         self._hint.setWordWrap(True)
         self._hint.setStyleSheet("color: palette(mid);")
 
@@ -56,3 +62,33 @@ class BusyDialog(QDialog):
             event.ignore()
             return
         super().keyPressEvent(event)
+
+
+class _Done(QObject):
+    signal = Signal()
+
+
+def wait_for(parent: QWidget | None, title: str, message: str, work: Callable[[], object]) -> object:
+    """Run ``work`` off the GUI thread behind a busy window, then return its result or raise its error."""
+    outcome: dict[str, object] = {}
+    done = _Done()
+    loop = QEventLoop()
+    done.signal.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
+
+    def body() -> None:
+        try:
+            outcome["result"] = work()
+        except Exception as exc:
+            outcome["error"] = exc
+        done.signal.emit()
+
+    dialog = BusyDialog(parent, title, message, hint="This can take a minute if CrossOver isn't running yet.")
+    dialog.show()
+    threading.Thread(target=body, name="sailwind-mod-sync-wait", daemon=True).start()
+    loop.exec()
+    dialog.allow_close()
+    dialog.close()
+    dialog.deleteLater()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
