@@ -1142,7 +1142,7 @@ def test_play_refreshes_pack_view_when_every_mod_downloaded(window, manager, mon
 def test_background_mod_scan_shows_spinner_until_done(window, manager, monkeypatch):
     app, window = window
     release = threading.Event()
-    monkeypatch.setattr(manager, "scan_updates", lambda live=True, progress=None: release.wait(5))
+    monkeypatch.setattr(manager, "scan_updates", lambda **_kwargs: release.wait(5))
     indicator = window._background_indicator
     assert indicator.isHidden()
     window._start_background_mod_scan()

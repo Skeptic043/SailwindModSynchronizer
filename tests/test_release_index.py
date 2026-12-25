@@ -343,6 +343,69 @@ def test_automatic_mod_checks_can_be_changed_without_a_token(paths: AppPaths, mo
     assert config.auto_scan_mods is False
 
 
+@pytest.mark.parametrize(
+    ("token", "index_online", "answered", "newest", "message"),
+    [
+        ("", True, 1, "v2.0.0", "Update scan complete"),
+        (
+            "", True, 0, "v2.0.0",
+            "Update scan stopped by GitHub's rate limit after 15 of 16 repositories. "
+            "A GitHub token in Settings raises the limit.",
+        ),
+        (
+            "", False, 12, "v3.0.0",
+            "Update scan stopped by GitHub's rate limit after 12 of 16 repositories. "
+            "A GitHub token in Settings raises the limit.",
+        ),
+        ("token", True, 16, "v3.0.0", "Update scan complete"),
+        ("token", True, 0, "v1.0.0", "Update scan stopped by GitHub's rate limit after 0 of 16 repositories."),
+    ],
+)
+def test_manual_update_check_reports_what_it_covered(
+    window, manager, monkeypatch, token: str, index_online: bool, answered: int, newest: str, message: str,
+) -> None:
+    _app, window = window
+    listed = [f"https://github.com/owner/mod{i}" for i in range(15)]
+    repos = [*listed, "https://github.com/owner/unlisted"]
+    index = merge_release_index(
+        None, {repo: (_release("v2.0.0"), None) for repo in listed}, listed,
+        now=datetime.now(timezone.utc) - timedelta(hours=8),
+    )
+    release = {
+        "tag_name": "v3.0.0", "name": "v3.0.0", "published_at": "2026-12-24T00:00:00Z",
+        "assets": [{"name": "Mod.zip", "browser_download_url": "https://example.invalid/Mod.zip", "size": 1}],
+    }
+    remaining = [answered]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == RELEASE_INDEX_URL:
+            return httpx.Response(200, json=index) if index_online else httpx.Response(404)
+        if request.url.path == "/graphql" and answered:
+            return httpx.Response(502)  # Each repository is then looked up on its own.
+        if not remaining[0]:
+            return httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit exceeded"})
+        remaining[0] -= 1
+        return httpx.Response(200, json=[release])
+
+    manager.catalog = [
+        CatalogEntry(
+            repo=repo, guids=[repo], primary_guid=repo, name=repo,
+            latest_raw="v1.0.0", latest_version="1.0.0", available=True,
+        )
+        for repo in repos
+    ]
+    monkeypatch.setattr(window, "_run", lambda work, done, _title: done(work(None)))
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(manager, "http", HttpClient(token=token, client=client))
+    try:
+        window._scan_updates()
+    finally:
+        client.close()
+
+    assert manager.catalog[0].latest_raw == newest
+    assert window.statusBar().currentMessage() == message
+
+
 def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPaths, monkeypatch) -> None:
     monkeypatch.setattr(
         "sailwind_mod_sync.manager.latest_releases",

@@ -430,12 +430,14 @@ def batch_latest_releases(
     max_workers: int = DEFAULT_GRAPHQL_MAX_WORKERS,
     fallback: Callable[..., tuple[RemoteRelease | None, RemoteRelease | None]] | None = None,
     raise_on_401: bool | None = None,
+    on_rate_limit: Callable[[], None] | None = None,
 ) -> dict[str, tuple[RemoteRelease | None, RemoteRelease | None]]:
     """Fetch latest installable and prerelease versions for ``repo_urls`` once per unique repository.
 
     GitHub repositories use batched GraphQL queries when an API token is configured, with per-repository REST
     fallback on failed or incomplete GraphQL responses. GitLab repositories and unauthenticated GitHub checks
-    use ``fallback`` (defaulting to ``latest_releases``).
+    use ``fallback`` (defaulting to ``latest_releases``). ``on_rate_limit`` is called when GitHub's rate limit stops
+    the check early.
 
     Returns a mapping from lowercase canonical repository URL to ``(stable_or_only, newer_prerelease)``.
     """
@@ -536,11 +538,15 @@ def batch_latest_releases(
                     raise
                 if _is_rate_limit_error(exc):
                     log.warning("Stopping update scan after rate limit on %s: %s", canonical, exc)
+                    if on_rate_limit:
+                        on_rate_limit()
                     break
                 log.warning("Live update check failed for %s: %s", canonical, exc)
             except Exception as exc:
                 log.warning("Live update check failed for %s: %s", canonical, exc)
     else:
+        if on_rate_limit:
+            on_rate_limit()
         for key, canonical in other_repos:
             try:
                 results[key] = single_fetch(http, canonical, paths=paths, progress=progress)

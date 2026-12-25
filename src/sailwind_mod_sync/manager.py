@@ -185,6 +185,7 @@ class Manager:
         self._plugin_cache: dict[tuple[str, str, int], list[PluginMetadata]] = {}
         self.last_update_scan_checked = 0
         self.last_update_scan_skipped = 0
+        self.last_update_scan_rate_limited = False
         self.aliases = load_aliases(self.paths)
         self.catalog: list[CatalogEntry] = load_cached_catalog(self.paths) or []
         default_pack = self.packs.ensure_default()
@@ -316,7 +317,13 @@ class Manager:
         progress: ProgressFn | None = None,
         *,
         use_index: bool = False,
+        check_all: bool = False,
     ) -> dict[str, str]:
+        """Return the latest known versions, looking for new releases first when ``live``.
+
+        With ``use_index``, GitHub is asked only about repositories the shared release index lacks. Without a token,
+        a long list of those is skipped unless ``check_all``.
+        """
         if not self.catalog:
             self.refresh_catalog(progress=progress)
         latest: dict[str, str] = {}
@@ -344,6 +351,7 @@ class Manager:
         updated: list[CatalogEntry] = []
         self.last_update_scan_checked = 0
         self.last_update_scan_skipped = 0
+        self.last_update_scan_rate_limited = False
         try:
             fetched: dict[str, tuple[object | None, object | None]] = {}
             indexed_keys: set[str] = set()
@@ -355,7 +363,7 @@ class Manager:
                 indexed_keys.update(indexed)
                 fetched.update(indexed)
                 remaining_urls = [url for url in remaining_urls if url.lower() not in fetched]
-                if remaining_urls and not self.http.token and len(remaining_urls) > TOKENLESS_FALLBACK_MAX_REPOS:
+                if not check_all and not self.http.token and len(remaining_urls) > TOKENLESS_FALLBACK_MAX_REPOS:
                     log.info(
                         "Skipping direct live fallback for %s unindexed repositories without a GitHub token",
                         len(remaining_urls),
@@ -363,6 +371,9 @@ class Manager:
                     self.last_update_scan_skipped = len(remaining_urls)
                     remaining_urls = []
             if remaining_urls:
+                def rate_limited() -> None:
+                    self.last_update_scan_rate_limited = True
+
                 try:
                     live_fetched = batch_latest_releases(
                         self.http,
@@ -371,6 +382,7 @@ class Manager:
                         progress=progress,
                         fallback=latest_releases,
                         raise_on_401=bool(self.config.token()),
+                        on_rate_limit=rate_limited,
                     )
                 except HttpError as exc:
                     if exc.status_code == 401 and self.config.token():
@@ -380,6 +392,8 @@ class Manager:
                         ) from exc
                     raise
                 fetched.update(live_fetched)
+                if self.last_update_scan_rate_limited:
+                    self.last_update_scan_skipped = len(remaining_urls) - len(live_fetched)
             self.last_update_scan_checked = len(fetched)
 
             for key, (release, prerelease) in fetched.items():

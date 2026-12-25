@@ -1539,7 +1539,14 @@ class MainWindow(QMainWindow):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        self._run(lambda progress: self.manager.scan_updates(live=True, progress=progress), self._updates_scanned, "Scanning repositories…")
+        # Without a token, GitHub's hourly limit is lower than the number of repositories, so start from the shared index.
+        use_index = not self.manager.http.token
+        self._run(
+            lambda progress: self.manager.scan_updates(
+                live=True, use_index=use_index, check_all=True, progress=progress,
+            ),
+            self._updates_scanned, "Scanning repositories…",
+        )
 
     def _maybe_auto_scan_mods(self) -> None:
         """Kick off a quiet background mod-update scan after startup using the shared release index."""
@@ -1578,13 +1585,7 @@ class MainWindow(QMainWindow):
 
     def _mod_scan_finished(self, _result) -> None:
         self._clear_mod_scan()
-        self._reload_views()
-        if self.manager.last_update_scan_skipped and not self.manager.last_update_scan_checked:
-            self.statusBar().showMessage("Update scan skipped: release index unavailable")
-        elif self.manager.last_update_scan_skipped:
-            self.statusBar().showMessage("Update scan partially complete")
-        else:
-            self.statusBar().showMessage("Update scan complete")
+        self._updates_scanned(_result)
 
     def _mod_scan_failed(self, message: str) -> None:
         self._clear_mod_scan()
@@ -1602,7 +1603,19 @@ class MainWindow(QMainWindow):
 
     def _updates_scanned(self, _result) -> None:
         self._reload_views()
-        self.statusBar().showMessage("Update scan complete")
+        self.statusBar().showMessage(self._update_scan_summary())
+
+    def _update_scan_summary(self) -> str:
+        checked = self.manager.last_update_scan_checked
+        skipped = self.manager.last_update_scan_skipped
+        if self.manager.last_update_scan_rate_limited:
+            text = f"Update scan stopped by GitHub's rate limit after {checked} of {checked + skipped} repositories."
+            return text if self.manager.http.token else f"{text} A GitHub token in Settings raises the limit."
+        if skipped and not checked:
+            return "Update scan skipped: release index unavailable"
+        if skipped:
+            return "Update scan partially complete"
+        return "Update scan complete"
 
     @_unless_bulk_running
     def _install_from_catalog(self, guid: str, repo: str = "") -> None:
