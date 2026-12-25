@@ -109,6 +109,7 @@ from sailwind_mod_sync.packs.history import (
     PackHistoryEntry,
     load_pack_history,
     record_pack_history_batch,
+    rekey_pack_history,
     utc_timestamp,
 )
 from sailwind_mod_sync.packs.instance import (
@@ -1329,6 +1330,7 @@ class Manager:
             remaining.sort(key=lambda mod: mod.guid.lower())
             pack.mods = remaining
             self.packs.save(pack)
+            rekey_pack_history(self.packs.pack_dir(pack.id), guid, new_guid)
         return new_guid
 
     def missing_mods(self, pack: ModPack | None) -> list[PinnedMod]:
@@ -1932,7 +1934,6 @@ class Manager:
                 manifest.replace(self.packs.manifest_path(pack_id))
                 committed = True
                 preserve = False
-                self._record_pin_change_history(pack_id, previous, pinned)
             except Exception as original:
                 try:
                     for name in installed:
@@ -1995,6 +1996,8 @@ class Manager:
         if install:
             # A stale record only affects how files are classified next time.
             save_records(pack_dir, [(files, self.library.pinned_key(pinned))], asked=resolve_conflicts is not None)
+        # The change is complete here, so a history problem can't undo it.
+        self._record_pin_change_history(pack_id, previous, pinned)
 
     def _plan_carried_files(
         self, pack_id: str, previous: PinnedMod | None, guid: str, extracted: Path | None,

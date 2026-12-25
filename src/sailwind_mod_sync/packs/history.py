@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,7 +68,8 @@ def _read_chronological(pack_dir: Path) -> list[PackHistoryEntry]:
         return []
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        log.warning("Could not read pack history at %s", path, exc_info=True)
         return []
     if not isinstance(raw, list):
         return []
@@ -95,8 +96,20 @@ def record_pack_history_batch(pack_dir: Path, incoming: Iterable[PackHistoryEntr
         return
     entries = _read_chronological(pack_dir)
     entries.extend(batch)
-    if len(entries) > MAX_PACK_HISTORY_ENTRIES:
-        entries = entries[-MAX_PACK_HISTORY_ENTRIES:]
+    _write(pack_dir, entries[-MAX_PACK_HISTORY_ENTRIES:])
+
+
+def rekey_pack_history(pack_dir: Path, old_guid: str, new_guid: str) -> None:
+    """Move a mod's entries to the GUID it now has in the pack."""
+    old = old_guid.casefold()
+    entries = _read_chronological(pack_dir)
+    if any(entry.guid.casefold() == old for entry in entries):
+        _write(pack_dir, [
+            replace(entry, guid=new_guid) if entry.guid.casefold() == old else entry for entry in entries
+        ])
+
+
+def _write(pack_dir: Path, entries: list[PackHistoryEntry]) -> None:
     try:
         atomic_write_json(history_path(pack_dir), [entry.to_dict() for entry in entries])
     except OSError:

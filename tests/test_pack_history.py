@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 from sailwind_mod_sync.config import AppConfig
 from sailwind_mod_sync.http_util import HttpClient
 from sailwind_mod_sync.manager import Manager
-from sailwind_mod_sync.models import ModDetails, ModPack, PinnedMod
+from sailwind_mod_sync.models import CatalogEntry, ModDetails, ModPack, PinnedMod
 from sailwind_mod_sync.packs.history import (
     MAX_PACK_HISTORY_ENTRIES,
     PackHistoryEntry,
@@ -71,6 +71,77 @@ def test_pack_history_records_add_update_toggle_remove_and_stays_out_of_exports(
     bundle = manager.packs.export_bundle(pack.id, tmp_path / "pack.zip", manager.library)
     with zipfile.ZipFile(bundle, "r") as zf:
         assert "history.json" not in zf.namelist()
+
+
+def _manager_with_compass(tmp_path: Path) -> tuple[Manager, str]:
+    paths = AppPaths(tmp_path / "home")
+    paths.ensure()
+    manager = Manager(paths=paths, config=AppConfig(), http=HttpClient(token=""))
+    archive = _make_mod_zip(tmp_path / "mod.zip", "Compass", "Compass.dll")
+    manager.library.ingest_mod_zip("local.compass", "1.0.0", archive, repo="", source_url="", version_raw="v1.0.0")
+    pack = manager.packs.create("Voyage")
+    manager.add_library_mod_to_pack(pack.id, "local.compass", "1.0.0")
+    return manager, pack.id
+
+
+def test_damaged_history_does_not_block_mod_changes(tmp_path: Path) -> None:
+    manager, pack_id = _manager_with_compass(tmp_path)
+    history_path(manager.packs.pack_dir(pack_id)).write_bytes(b"[\xff\xfe]")
+
+    manager.set_mod_enabled(pack_id, "local.compass", False)
+
+    assert manager.packs.get(pack_id).find_mod("local.compass").enabled is False
+    assert [entry.action for entry in manager.pack_history(pack_id)] == ["disabled"]
+
+
+def test_history_failure_does_not_roll_back_a_mod_change(tmp_path: Path, monkeypatch) -> None:
+    manager, pack_id = _manager_with_compass(tmp_path)
+    seen: list[bool] = []
+
+    def fail(*_args) -> None:
+        seen.append(manager.packs.get(pack_id).find_mod("local.compass").enabled)
+        raise RuntimeError("history failed")
+
+    monkeypatch.setattr(manager, "_record_pin_change_history", fail)
+    try:
+        manager.set_mod_enabled(pack_id, "local.compass", False)
+    except RuntimeError:
+        pass
+
+    assert seen == [False]
+    assert manager.packs.get(pack_id).find_mod("local.compass").enabled is False
+    assert manager.packs.recovery_path(pack_id) is None
+
+
+def test_removal_is_recorded_when_its_files_are_locked(tmp_path: Path, monkeypatch) -> None:
+    manager, pack_id = _manager_with_compass(tmp_path)
+
+    def locked(*_args) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("sailwind_mod_sync.packs.instance.remove_plugin_folders", locked)
+    try:
+        manager.packs.remove_mod(pack_id, "local.compass")
+    except PermissionError:
+        pass
+
+    assert manager.packs.get(pack_id).find_mod("local.compass") is None
+    assert manager.pack_history(pack_id)[0].action == "removed"
+
+
+def test_history_follows_a_mod_to_its_catalog_guid(tmp_path: Path) -> None:
+    manager, pack_id = _manager_with_compass(tmp_path)
+    entry = CatalogEntry(
+        repo="https://github.com/example/compass", guids=["com.example.compass"],
+        primary_guid="com.example.compass", name="Compass",
+        latest_raw="v1.0.0", latest_version="1.0.0", available=True,
+    )
+
+    guid = manager.associate_mod("local.compass", "1.0.0", catalog_entry=entry, pack_id=pack_id)
+
+    assert guid == "com.example.compass"
+    assert [item.action for item in manager.pack_history(pack_id, guid=guid)] == ["added"]
+    assert manager.pack_history(pack_id, guid="local.compass") == []
 
 
 def test_pack_history_caps_entries(tmp_path: Path) -> None:
@@ -138,6 +209,13 @@ def test_pack_history_dialog_pack_view_and_mod_details_history_button() -> None:
         pack_dialog._filter.setText("lantern")
         assert pack_dialog.table.rowCount() == 1
         assert pack_dialog.table.item(0, 1).text() == "Lantern"
+
+        pack_dialog._filter.setText("sextant")
+        assert pack_dialog.table.isHidden()
+        assert pack_dialog.empty_label.text() == "No history matches the filter."
+        pack_dialog._filter.clear()
+        assert pack_dialog.table.rowCount() == 2
+        assert pack_dialog.empty_label.isHidden()
     finally:
         pack_dialog.deleteLater()
 
@@ -189,6 +267,13 @@ def test_pack_history_dialog_pack_view_and_mod_details_history_button() -> None:
         view.history_requested.connect(lambda: history_signals.append("pack"))
         view.history_button.click()
         assert history_signals == ["pack"]
+
+        # The row menu opens the history of its own mod.
+        mod_signals: list[str] = []
+        view.mod_history_requested.connect(mod_signals.append)
+        menu = view._menu_for_guid("com.example.compass")
+        next(action for action in menu.actions() if action.text() == "History").trigger()
+        assert mod_signals == ["com.example.compass"]
     finally:
         view.deleteLater()
     app.processEvents()

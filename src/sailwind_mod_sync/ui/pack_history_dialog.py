@@ -52,11 +52,12 @@ class PackHistoryDialog(QDialog):
         if not self._single_mod:
             layout.addWidget(self._filter)
 
-        self.empty_label = QLabel(
+        self._empty_text = (
             f"No history recorded for {mod_name} in {pack_name} yet."
             if self._single_mod
             else f"No history recorded for {pack_name} yet."
         )
+        self.empty_label = QLabel(self._empty_text)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.empty_label)
 
@@ -110,6 +111,7 @@ class PackHistoryDialog(QDialog):
             rows.append((total - idx, entry, when, mod_label, action, version))
 
         has_rows = bool(rows)
+        self.empty_label.setText("No history matches the filter." if self._entries else self._empty_text)
         self.empty_label.setVisible(not has_rows)
         self.table.setVisible(has_rows)
         with sorting_paused(self.table):

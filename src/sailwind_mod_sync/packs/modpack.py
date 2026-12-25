@@ -161,8 +161,6 @@ class PackStore:
             labels = names or {}
             history_entries: list[PackHistoryEntry] = []
             for target in targets:
-                remove_plugin_folders(plugins, target.plugin_folders)
-                drop_record(pack_dir, target.guid)
                 mod_name = labels.get(target.guid) or display_mod_name(
                     target.guid,
                     plugin_folders=list(target.plugin_folders),
@@ -177,7 +175,11 @@ class PackStore:
                         from_version=target.version_raw or target.version,
                     )
                 )
+            # The pack is already saved, so record this even if a locked file stops the cleanup below.
             record_pack_history_batch(pack_dir, history_entries)
+            for target in targets:
+                remove_plugin_folders(plugins, target.plugin_folders)
+                drop_record(pack_dir, target.guid)
         return pack
 
     def export_json(self, pack_id: str, dest: Path) -> Path:
