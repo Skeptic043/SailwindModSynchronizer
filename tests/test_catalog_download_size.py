@@ -45,6 +45,37 @@ def test_release_download_size_uses_asset_selection_and_hints() -> None:
     assert release_download_size(RemoteRelease(tag="v1.0.0", name="v1.0.0", assets=[]), "com.example.a", "https://github.com/a/b") == 0
 
 
+def test_size_uses_the_file_picked_by_plugin_folder(tmp_path: Path) -> None:
+    """Installing also picks a release file by plugin folder, so the size must be that file's."""
+    paths = AppPaths(tmp_path)
+    paths.ensure()
+    paths.release_index_file.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "generated_at": "2026-12-20T00:00:00Z",
+            "repos": {
+                "https://github.com/example/bundle": {
+                    "checked_at": "2026-12-20T00:00:00Z",
+                    "stable": {
+                        "tag": "v1.0.0",
+                        "name": "v1.0.0",
+                        "assets": [
+                            {"name": "Other.zip", "download_url": "https://example.invalid/o.zip", "size": 100},
+                            {"name": "Lantern.zip", "download_url": "https://example.invalid/l.zip", "size": 200},
+                        ],
+                    },
+                    "prerelease": None,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    entry = _entry("bundle")
+    entry.plugin_folders = ["Lantern"]
+
+    assert build_catalog(paths, [entry], [])[0].download_size == 200
+
+
 def test_scanned_and_custom_persist_download_size_and_build_catalog_falls_back_to_cache(tmp_path: Path) -> None:
     paths = AppPaths(tmp_path)
     paths.ensure()

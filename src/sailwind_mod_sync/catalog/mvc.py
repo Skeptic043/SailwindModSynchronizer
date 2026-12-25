@@ -64,7 +64,7 @@ def build_catalog(paths: AppPaths, shared: list[CatalogEntry], custom: list[Cata
                 entry.repo,
                 entry.latest_raw,
                 entry.primary_guid,
-                extra_hints=release_asset_hints(entry.primary_guid),
+                extra_hints=(*release_asset_hints(entry.primary_guid), *entry.plugin_folders),
             )
     return entries
 

@@ -395,7 +395,7 @@ class Manager:
                         release,
                         entry.primary_guid,
                         entry.repo,
-                        release_asset_hints(entry.primary_guid),
+                        (*release_asset_hints(entry.primary_guid), *entry.plugin_folders),
                     )
                     if from_index:
                         changed = False
@@ -505,7 +505,9 @@ class Manager:
                 name=unit.name.strip() or folder or catalog_mod_name(guid),
                 latest_raw=version_raw,
                 published_at=release.published_at,
-                download_size=release_download_size(release, guid, repo, release_asset_hints(guid)),
+                download_size=release_download_size(
+                    release, guid, repo, (*release_asset_hints(guid), *([folder] if folder else [])),
+                ),
                 latest_version=version,
                 available=bool(version),
                 custom=True,
