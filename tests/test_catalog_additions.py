@@ -1149,6 +1149,44 @@ RELEASE_LAYOUTS = [
             "RealisticSkies/realisticskies_assets",
         ),
     ),
+    (
+        "UnpaidNPC-SD/cape-mercy",
+        "hu.lampoilisland.hordo",
+        "v0.8.1",
+        "CapeMercy-0.8.1.zip",
+        (
+            "LampOilIsland/LampOilIsland.dll",
+            "LampOilIsland/CapeMercy/cm_ground.bin",
+            "LampOilIsland/CapeMercy/cm_chart.png",
+            "LampOilIsland/CREDITS.md",
+        ),
+    ),
+    (
+        "Dixiecapt/The-Starling",
+        "dixiecapt.dispatchcutter",
+        "v0.18.0-beta",
+        "TheStarling-0.18.0-thunderstore.zip",
+        (
+            "DispatchCutter.dll",
+            "dispatch",
+            "rowboat",
+            "CREDITS.txt",
+        ),
+    ),
+    (
+        "kygj42-alt/CoffeeInBottleMod",
+        "com.sailwind.coffeeinbottle",
+        "coffee1.0.0",
+        "CoffeeInBottleMod.zip",
+        ("CoffeeInBottleMod.dll",),
+    ),
+    (
+        "DiamondMiner99/sailwind-blueprints",
+        "com.diamondminer99.shipblueprints",
+        "v0.1.1",
+        "ShipBlueprints-v0.1.1.zip",
+        ("BepInEx/plugins/ShipBlueprints/ShipBlueprints.dll",),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1164,6 +1202,8 @@ FIXED_PLUGIN_FOLDERS = {
 }
 
 RUNTIME_LAYOUT_FOLDERS = {
+    "Dixiecapt/The-Starling": "DispatchCutter",
+    "kygj42-alt/CoffeeInBottleMod": "CoffeeInBottleMod",
     "Viking-D-Mike/BooksAndPaints": "BibliotecaMod",
     "Dixiecapt/Gallus-Refit": "GallusRefitSupportPatch",
     "Viking-D-Mike/MusicMod": "LaudMod",

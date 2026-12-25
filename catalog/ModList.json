@@ -982,5 +982,29 @@
     "repo": "https://github.com/FluffyJesus/Realistic-Skies",
     "name": "Fluffy's Realistic Skies",
     "plugin_folders": ["RealisticSkies"]
+  },
+  {
+    "guid": "hu.lampoilisland.hordo",
+    "repo": "https://github.com/UnpaidNPC-SD/cape-mercy",
+    "name": "Cape Mercy",
+    "plugin_folders": ["LampOilIsland"]
+  },
+  {
+    "guid": "dixiecapt.dispatchcutter",
+    "repo": "https://github.com/Dixiecapt/The-Starling",
+    "name": "The Starling",
+    "plugin_folders": ["DispatchCutter"]
+  },
+  {
+    "guid": "com.sailwind.coffeeinbottle",
+    "repo": "https://github.com/kygj42-alt/CoffeeInBottleMod",
+    "name": "Coffee In Bottle & Kettle 10",
+    "plugin_folders": ["CoffeeInBottleMod"]
+  },
+  {
+    "guid": "com.diamondminer99.shipblueprints",
+    "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
+    "name": "Ship Blueprints",
+    "plugin_folders": ["ShipBlueprints"]
   }
 ]

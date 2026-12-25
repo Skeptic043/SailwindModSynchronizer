@@ -818,5 +818,25 @@
     "guid": "com.kingcam16.realisticskies",
     "repo": "https://github.com/FluffyJesus/Realistic-Skies",
     "version": "2.3.0F-5.1"
+  },
+  {
+    "guid": "hu.lampoilisland.hordo",
+    "repo": "https://github.com/UnpaidNPC-SD/cape-mercy",
+    "version": "v0.8.1"
+  },
+  {
+    "guid": "dixiecapt.dispatchcutter",
+    "repo": "https://github.com/Dixiecapt/The-Starling",
+    "version": "v0.18.0-beta"
+  },
+  {
+    "guid": "com.sailwind.coffeeinbottle",
+    "repo": "https://github.com/kygj42-alt/CoffeeInBottleMod",
+    "version": "coffee1.0.0"
+  },
+  {
+    "guid": "com.diamondminer99.shipblueprints",
+    "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
+    "version": "v0.1.1"
   }
 ]
