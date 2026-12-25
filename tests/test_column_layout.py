@@ -89,12 +89,15 @@ def test_column_menu_never_hides_mod_on_or_row_buttons() -> None:
     app = _app()
     pack_view, catalog_view = PackView(), CatalogView()
     try:
-        for view, locked in ((pack_view, {"On", "Mod", "Actions"}), (catalog_view, {"Name", "Pack"})):
+        for view, locked, hidden_by_default in (
+            (pack_view, {"On", "Mod", "Actions"}, set()),
+            (catalog_view, {"Name", "Pack"}, {"Size"}),
+        ):
             menu = view.columns.fill_menu(QMenu())
             toggles = {action.text(): action for action in menu.actions() if action.isCheckable()}
             assert "" not in toggles
             assert {text for text, action in toggles.items() if not action.isEnabled()} == locked
-            assert all(action.isChecked() for action in toggles.values())
+            assert {text for text, action in toggles.items() if not action.isChecked()} == hidden_by_default
             menu.deleteLater()
     finally:
         pack_view.deleteLater()

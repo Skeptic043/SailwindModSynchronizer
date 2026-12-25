@@ -166,6 +166,10 @@ def _entry_from_dict(data: object) -> CatalogEntry | None:
     if not isinstance(folders_raw, list):
         folders_raw = []
     folders = [str(item).strip() for item in folders_raw if str(item).strip()]
+    try:
+        download_size = max(0, int(data.get("download_size") or 0))
+    except (TypeError, ValueError):
+        download_size = 0
     return CatalogEntry(
         repo=repo,
         guids=guids,
@@ -173,6 +177,7 @@ def _entry_from_dict(data: object) -> CatalogEntry | None:
         name=name,
         latest_raw=raw_text,
         published_at=str(data.get("published_at") or ""),
+        download_size=download_size,
         latest_version=version,
         available=bool(version),
         custom=True,
@@ -188,6 +193,7 @@ def _entry_to_dict(entry: CatalogEntry) -> dict:
         "name": entry.name,
         "latest_raw": entry.latest_raw,
         "published_at": entry.published_at,
+        **({"download_size": int(entry.download_size)} if entry.download_size > 0 else {}),
         "latest_version": entry.latest_version,
         "plugin_folders": list(entry.plugin_folders),
     }
@@ -212,6 +218,7 @@ def _split_multi_mod_entry(entry: CatalogEntry) -> list[CatalogEntry]:
                 name=catalog_mod_name(primary),
                 latest_raw=entry.latest_raw,
                 published_at=entry.published_at,
+                download_size=entry.download_size,
                 latest_version=entry.latest_version,
                 available=entry.available,
                 custom=True,

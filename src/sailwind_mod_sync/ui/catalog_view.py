@@ -19,6 +19,7 @@ from sailwind_mod_sync.catalog.github import repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.catalog.release_index import parse_utc
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
+from sailwind_mod_sync.ui.library_view import format_size
 from sailwind_mod_sync.ui.links import repo_button
 from sailwind_mod_sync.ui.tables import (
     ColumnLayout,
@@ -30,7 +31,7 @@ from sailwind_mod_sync.ui.tables import (
     version_sort_key,
 )
 
-NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN, REPO_COLUMN, DATE_COLUMN = range(8)
+NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN, REPO_COLUMN, DATE_COLUMN, SIZE_COLUMN = range(9)
 _SOURCE_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
@@ -66,18 +67,26 @@ class CatalogView(QWidget):
         )
         self.add_repo_clicked = add_repo.clicked
 
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, 9)
         self.table.setHorizontalHeaderLabels([
-            "Name", "Source", "GUID", "Latest", "Status", "Pack", "Repository", "Last updated",
+            "Name", "Source", "GUID", "Latest", "Status", "Pack", "Repository", "Last updated", "Size",
         ])
         metrics = self.table.fontMetrics()
         pack_width = max(112, metrics.horizontalAdvance("Switch source") + 28)
         repo_width = max(165, metrics.horizontalAdvance("Open GitHub in Browser") + 28)
         date_width = max(120, metrics.horizontalAdvance("Last updated") + 36)
-        enable_column_resize(self.table, [180, 155, 210, 100, 135, pack_width, repo_width, date_width])
-        self.table.horizontalHeader().moveSection(DATE_COLUMN, STATUS_COLUMN)
+        size_width = max(84, metrics.horizontalAdvance("999.9 MB") + 28)
+        enable_column_resize(self.table, [180, 155, 210, 100, 135, pack_width, repo_width, date_width, size_width])
+        header = self.table.horizontalHeader()
+        header.moveSection(header.visualIndex(DATE_COLUMN), header.visualIndex(STATUS_COLUMN))
+        header.moveSection(header.visualIndex(SIZE_COLUMN), header.visualIndex(STATUS_COLUMN))
         enable_column_sort(self.table, default_column=NAME_COLUMN)
-        self.columns = ColumnLayout(self.table, locked={NAME_COLUMN, ACTIONS_COLUMN}, previous_count=6)
+        self.columns = ColumnLayout(
+            self.table,
+            locked={NAME_COLUMN, ACTIONS_COLUMN},
+            previous_counts=(6, 8),
+            default_hidden={SIZE_COLUMN},
+        )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setToolTip("Double-click a mod for details")
@@ -157,6 +166,13 @@ class CatalogView(QWidget):
                         else "Release date unavailable. Try Tools → Check for mod updates."
                     )
                     self.table.setItem(index, DATE_COLUMN, date)
+                    size = entry.download_size if entry.download_size > 0 else 0
+                    size_item = sortable_item(format_size(size) if size else "—", size if size else -1)
+                    size_item.setToolTip(
+                        f"{entry.latest_raw} download size: {format_size(size)}" if size
+                        else "Download size unavailable. Try Tools → Check for mod updates."
+                    )
+                    self.table.setItem(index, SIZE_COLUMN, size_item)
                     self._set_actions(index, entry)
                     if key == self._revealed_key:
                         _paint_row(self.table, index, revealed_bg, revealed_fg)

@@ -30,6 +30,7 @@ from sailwind_mod_sync.catalog.github import (
     MOD_FILE_SUFFIXES,
     list_releases,
     parse_repo_url,
+    release_download_size,
     release_version,
     release_version_text,
 )
@@ -78,6 +79,7 @@ from sailwind_mod_sync.library.special_mods import (
     coop_dll_search_path,
     is_coop_guid,
     known_repo_for,
+    release_asset_hints,
     tied_pack_guids,
     unlisted_mod_name,
 )
@@ -389,18 +391,28 @@ class Manager:
                     continue
                 from_index = key in indexed_keys
                 for entry in entries_by_repo.get(key, ()):
+                    size = release_download_size(
+                        release,
+                        entry.primary_guid,
+                        entry.repo,
+                        release_asset_hints(entry.primary_guid),
+                    )
                     if from_index:
                         changed = False
                         if not (entry.available and entry.latest_raw and not is_newer(raw, entry.latest_raw)):
                             entry.published_at = release.published_at
+                            entry.download_size = size
                             entry.latest_raw = raw
                             entry.latest_version = version_id(raw)
                             entry.available = bool(entry.latest_version)
                             changed = True
-                        elif (release.published_at and version_id(raw) == version_id(entry.latest_raw)
-                              and entry.published_at != release.published_at):
-                            entry.published_at = release.published_at
-                            changed = True
+                        elif version_id(raw) == version_id(entry.latest_raw):
+                            if release.published_at and entry.published_at != release.published_at:
+                                entry.published_at = release.published_at
+                                changed = True
+                            if size > 0 and entry.download_size != size:
+                                entry.download_size = size
+                                changed = True
                         if entry.prerelease_raw and entry.latest_raw and not is_newer(entry.prerelease_raw, entry.latest_raw):
                             entry.prerelease_raw = ""
                             changed = True
@@ -420,6 +432,8 @@ class Manager:
                             latest[guid] = raw
                         if release.published_at or version_id(entry.latest_raw) != version_id(raw):
                             entry.published_at = release.published_at
+                        if size > 0 or version_id(entry.latest_raw) != version_id(raw):
+                            entry.download_size = size
                         entry.latest_raw = raw
                         entry.latest_version = version_id(raw)
                         entry.available = bool(entry.latest_version)
@@ -491,6 +505,7 @@ class Manager:
                 name=unit.name.strip() or folder or catalog_mod_name(guid),
                 latest_raw=version_raw,
                 published_at=release.published_at,
+                download_size=release_download_size(release, guid, repo, release_asset_hints(guid)),
                 latest_version=version,
                 available=bool(version),
                 custom=True,
@@ -508,6 +523,7 @@ class Manager:
                 name=ref.repo,
                 latest_raw=version_raw,
                 published_at=release.published_at,
+                download_size=release_download_size(release, guid, repo, release_asset_hints(guid)),
                 latest_version=version,
                 available=bool(version),
                 custom=True,
