@@ -105,6 +105,12 @@ from sailwind_mod_sync.packs.dependencies import (
     plan_dependencies,
     rule_requirements,
 )
+from sailwind_mod_sync.packs.history import (
+    PackHistoryEntry,
+    load_pack_history,
+    record_pack_history_batch,
+    utc_timestamp,
+)
 from sailwind_mod_sync.packs.instance import (
     ensure_instance_bepinex,
     sync_pack_patchers,
@@ -1645,6 +1651,71 @@ class Manager:
                     break
         return changed, failures
 
+    def pack_history(self, pack_id: str, *, guid: str = "") -> list[PackHistoryEntry]:
+        """Return recorded history entries for ``pack_id`` (newest first), optionally for one mod."""
+        entries = load_pack_history(self.packs.pack_dir(pack_id), guid=guid)
+        resolved: list[PackHistoryEntry] = []
+        for entry in entries:
+            if entry.mod_name:
+                resolved.append(entry)
+                continue
+            resolved.append(
+                PackHistoryEntry(
+                    timestamp=entry.timestamp,
+                    action=entry.action,
+                    guid=entry.guid,
+                    mod_name=self.mod_display_name(entry.guid),
+                    from_version=entry.from_version,
+                    to_version=entry.to_version,
+                )
+            )
+        return resolved
+
+    def _record_pin_change_history(self, pack_id: str, previous: PinnedMod | None, pinned: PinnedMod) -> None:
+        stamp = utc_timestamp()
+        mod_name = self.mod_display_name(
+            pinned.guid,
+            plugin_folders=list(pinned.plugin_folders),
+            repo=pinned.repo,
+            library_entries=(),
+        )
+        new_version = pinned.version_raw or pinned.version
+        events: list[PackHistoryEntry] = []
+        if previous is None:
+            events.append(
+                PackHistoryEntry(
+                    timestamp=stamp,
+                    action="added",
+                    guid=pinned.guid,
+                    mod_name=mod_name,
+                    to_version=new_version,
+                )
+            )
+        else:
+            if previous.version != pinned.version:
+                events.append(
+                    PackHistoryEntry(
+                        timestamp=stamp,
+                        action="updated",
+                        guid=pinned.guid,
+                        mod_name=mod_name,
+                        from_version=previous.version_raw or previous.version,
+                        to_version=new_version,
+                    )
+                )
+            if previous.enabled != pinned.enabled:
+                events.append(
+                    PackHistoryEntry(
+                        timestamp=stamp,
+                        action="enabled" if pinned.enabled else "disabled",
+                        guid=pinned.guid,
+                        mod_name=mod_name,
+                        to_version=new_version,
+                    )
+                )
+        if events:
+            record_pack_history_batch(self.packs.pack_dir(pack_id), events)
+
     def _set_bulk_mod_enabled(
         self, pack_id: str, guid: str, enabled: bool, resolve_conflicts: ConflictResolver | None = None,
     ) -> None:
@@ -1861,6 +1932,7 @@ class Manager:
                 manifest.replace(self.packs.manifest_path(pack_id))
                 committed = True
                 preserve = False
+                self._record_pin_change_history(pack_id, previous, pinned)
             except Exception as original:
                 try:
                     for name in installed:
@@ -2351,6 +2423,8 @@ class Manager:
                 raise ValueError("No plugins imported. Skipped:\n\n" + "\n\n".join(scan.skipped_plugins))
             raise FileNotFoundError(f"No BepInEx plugins found in {plugins_dir}")
         pack = self.packs.create(pack_name)
+        import_stamp = utc_timestamp()
+        imported_history: list[PackHistoryEntry] = []
         for plugin in discovered:
             if progress:
                 progress(f"Importing {plugin.name} ({plugin.guid} {plugin.version})…")
@@ -2374,9 +2448,23 @@ class Manager:
                     enabled=True,
                     plugin_folders=folders,
                     version_raw=plugin.version_raw,
-                    added_at=datetime.now(timezone.utc).isoformat(),
+                    added_at=import_stamp,
                 ),
             )
+            imported_history.append(
+                PackHistoryEntry(
+                    timestamp=import_stamp,
+                    action="added",
+                    guid=plugin.guid,
+                    mod_name=self.mod_display_name(
+                        plugin.guid,
+                        plugin_folders=folders,
+                        repo=plugin.repo,
+                    ),
+                    to_version=plugin.version_raw or plugin.version,
+                )
+            )
+        record_pack_history_batch(self.packs.pack_dir(pack.id), imported_history)
         self.prepare_pack(pack.id, progress=progress)
         if game_dir is not None:
             _copy_matching_configs(

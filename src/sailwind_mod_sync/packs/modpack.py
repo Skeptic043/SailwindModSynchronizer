@@ -142,8 +142,10 @@ class PackStore:
         self.save(pack)
         return pack
 
-    def remove_mod(self, pack_id: str, guid: str) -> ModPack:
+    def remove_mod(self, pack_id: str, guid: str, *, names: dict[str, str] | None = None) -> ModPack:
         from sailwind_mod_sync.library.special_mods import tied_pack_guids
+        from sailwind_mod_sync.models import display_mod_name
+        from sailwind_mod_sync.packs.history import PackHistoryEntry, record_pack_history_batch, utc_timestamp
 
         pack = self.get(pack_id)
         removing = tied_pack_guids(pack, (guid,)) or {guid}
@@ -155,9 +157,27 @@ class PackStore:
 
             plugins = self.plugins_dir(pack_id)
             pack_dir = self.pack_dir(pack_id)
+            stamp = utc_timestamp()
+            labels = names or {}
+            history_entries: list[PackHistoryEntry] = []
             for target in targets:
                 remove_plugin_folders(plugins, target.plugin_folders)
                 drop_record(pack_dir, target.guid)
+                mod_name = labels.get(target.guid) or display_mod_name(
+                    target.guid,
+                    plugin_folders=list(target.plugin_folders),
+                    repo=target.repo,
+                )
+                history_entries.append(
+                    PackHistoryEntry(
+                        timestamp=stamp,
+                        action="removed",
+                        guid=target.guid,
+                        mod_name=mod_name,
+                        from_version=target.version_raw or target.version,
+                    )
+                )
+            record_pack_history_batch(pack_dir, history_entries)
         return pack
 
     def export_json(self, pack_id: str, dest: Path) -> Path:

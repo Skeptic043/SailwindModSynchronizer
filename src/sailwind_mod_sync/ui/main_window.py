@@ -73,6 +73,7 @@ from sailwind_mod_sync.ui.launch_splash import LaunchSplash
 from sailwind_mod_sync.ui.library_view import format_size
 from sailwind_mod_sync.ui.links import help_text_to_html, open_web_url
 from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
+from sailwind_mod_sync.ui.pack_history_dialog import PackHistoryDialog
 from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.primary_plugin_dialog import ask_primary_plugin
@@ -329,6 +330,8 @@ class MainWindow(QMainWindow):
         self.pack_view.remove_requested.connect(self._remove_mod)
         self.pack_view.version_requested.connect(self._set_pack_mod_version)
         self.pack_view.browse_versions_requested.connect(self._browse_pack_mod_versions)
+        self.pack_view.history_requested.connect(self._show_pack_history)
+        self.pack_view.mod_history_requested.connect(self._show_mod_history)
         self.catalog_view.install_requested.connect(self._install_from_catalog)
         self.catalog_view.refresh_clicked.connect(self._refresh_catalog)
         self.catalog_view.add_repo_clicked.connect(self._add_catalog_repo)
@@ -1839,9 +1842,11 @@ class MainWindow(QMainWindow):
                 return
             if answer:
                 targets.extend(dependents)
+        names = {mod.guid: self.manager.mod_display_name(mod.guid, plugin_folders=list(mod.plugin_folders), repo=mod.repo)
+                 for mod in self.manager.packs.get(pack_id).mods}
         for target in targets:
             try:
-                self.manager.packs.remove_mod(pack_id, target)
+                self.manager.packs.remove_mod(pack_id, target, names=names)
             except BulkRollbackError as exc:
                 QMessageBox.warning(self, "Could not remove mod", str(exc))
                 break
@@ -2184,7 +2189,12 @@ class MainWindow(QMainWindow):
         self._open_mod_details(details)
 
     def _open_mod_details(self, details) -> None:
-        dialog = ModDetailsDialog(details, self)
+        pack_id = self.current_pack_id()
+        on_history = (
+            (lambda: self._show_mod_history(details.guid, mod_name=details.name or details.guid, parent=dialog))
+            if pack_id else None
+        )
+        dialog = ModDetailsDialog(details, self, on_history=on_history)
         repo = details.repo
 
         def work(progress):
@@ -2192,6 +2202,25 @@ class MainWindow(QMainWindow):
 
         if repo:
             dialog.start_remote(work)
+        dialog.exec()
+
+    def _show_pack_history(self) -> None:
+        pack_id = self.current_pack_id()
+        if not pack_id:
+            return
+        pack = self.manager.packs.get(pack_id)
+        entries = self.manager.pack_history(pack_id)
+        dialog = PackHistoryDialog(pack.name, entries, parent=self)
+        dialog.exec()
+
+    def _show_mod_history(self, guid: str, *, mod_name: str = "", parent: QWidget | None = None) -> None:
+        pack_id = self.current_pack_id()
+        if not pack_id:
+            return
+        pack = self.manager.packs.get(pack_id)
+        entries = self.manager.pack_history(pack_id, guid=guid)
+        label = mod_name or self.manager.mod_display_name(guid)
+        dialog = PackHistoryDialog(pack.name, entries, mod_name=label, parent=parent or self)
         dialog.exec()
 
     @_unless_bulk_running

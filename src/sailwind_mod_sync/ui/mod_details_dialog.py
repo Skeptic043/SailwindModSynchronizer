@@ -24,7 +24,13 @@ from sailwind_mod_sync.ui.workers import TaskBridge, run_background
 
 
 class ModDetailsDialog(QDialog):
-    def __init__(self, details: ModDetails, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        details: ModDetails,
+        parent: QWidget | None = None,
+        *,
+        on_history: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._closed = False
         self._bridge: TaskBridge | None = None
@@ -67,6 +73,12 @@ class ModDetailsDialog(QDialog):
             self.readme.setPlainText("No README to load until a GitHub or GitLab URL is saved for this mod.")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        if on_history is not None:
+            self.history_button = buttons.addButton("History", QDialogButtonBox.ButtonRole.ActionRole)
+            self.history_button.setToolTip("Show this mod's history in the selected pack")
+            self.history_button.clicked.connect(on_history)
+        else:
+            self.history_button = None
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
 

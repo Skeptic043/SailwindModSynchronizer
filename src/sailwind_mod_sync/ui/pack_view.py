@@ -83,6 +83,8 @@ class PackView(QWidget):
     remove_requested = Signal(str)
     version_requested = Signal(str, str, str)
     browse_versions_requested = Signal(str)
+    history_requested = Signal()
+    mod_history_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -102,6 +104,10 @@ class PackView(QWidget):
         self.import_file.setToolTip("Import a .dll or .zip into the library and add it to this pack")
         self.import_file.setEnabled(False)
         self.import_file.clicked.connect(self.import_file_clicked.emit)
+        self.history_button = QPushButton("History")
+        self.history_button.setToolTip("Show when mods in this pack were added, changed, enabled, disabled or removed")
+        self.history_button.setEnabled(False)
+        self.history_button.clicked.connect(self.history_requested.emit)
         self.update_all = QPushButton("Update all")
         self.update_all.hide()
         self.update_all.clicked.connect(lambda: self.update_all_requested.emit(self.updatable_guids()))
@@ -141,6 +147,7 @@ class PackView(QWidget):
         header.addWidget(self.update_all)
         header.addWidget(self.check_all)
         header.addWidget(self.uncheck_all)
+        header.addWidget(self.history_button)
         header.addWidget(self.import_file)
 
         layout = QVBoxLayout(self)
@@ -209,12 +216,14 @@ class PackView(QWidget):
             self.title.setText("No pack selected")
             self.subtitle.setText("")
             self.import_file.setEnabled(False)
+            self.history_button.setEnabled(False)
             self._row_state = {}
             self._apply_action_state()
             with sorting_paused(self.table):
                 self.table.setRowCount(0)
             return
         self.import_file.setEnabled(not self._bulk_busy)
+        self.history_button.setEnabled(True)
         missing = missing_guids or set()
         versions = library_versions or {}
         names = {}
@@ -609,6 +618,8 @@ class PackView(QWidget):
             show_catalog.triggered.connect(
                 lambda _=False, value=guid: self.show_in_catalog_requested.emit(value)
             )
+        history_action = menu.addAction("History")
+        history_action.triggered.connect(lambda _=False, value=guid: self.mod_history_requested.emit(value))
         menu.addSeparator()
         label, tip, enabled = state.main_action()
         main_action = menu.addAction(label)
