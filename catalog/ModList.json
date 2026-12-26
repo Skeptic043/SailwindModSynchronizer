@@ -1006,5 +1006,11 @@
     "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
     "name": "Ship Blueprints",
     "plugin_folders": ["ShipBlueprints"]
+  },
+  {
+    "guid": "com.johngilb.blackbox",
+    "repo": "https://github.com/JohnGilb/SailwindBlackBox",
+    "name": "Black Box",
+    "plugin_folders": ["BlackBox"]
   }
 ]

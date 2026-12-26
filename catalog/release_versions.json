@@ -838,5 +838,10 @@
     "guid": "com.diamondminer99.shipblueprints",
     "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
     "version": "v0.1.1"
+  },
+  {
+    "guid": "com.johngilb.blackbox",
+    "repo": "https://github.com/JohnGilb/SailwindBlackBox",
+    "version": "0.1.0"
   }
 ]

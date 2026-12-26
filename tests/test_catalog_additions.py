@@ -1187,6 +1187,17 @@ RELEASE_LAYOUTS = [
         "ShipBlueprints-v0.1.1.zip",
         ("BepInEx/plugins/ShipBlueprints/ShipBlueprints.dll",),
     ),
+    (
+        "JohnGilb/SailwindBlackBox",
+        "com.johngilb.blackbox",
+        "0.1.0",
+        "BlackBox.zip",
+        (
+            "BlackBox/BlackBox.dll",
+            "BlackBox/LICENSE.txt",
+            "BlackBox/README.md",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
