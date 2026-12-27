@@ -3013,6 +3013,35 @@ def test_clear_plugin_cache(manager, tmp_path):
     assert not manager.paths.plugin_cache_file.exists()
 
 
+def test_pasted_repo_import(manager, tmp_path):
+    pack = manager.packs.create("Unknown")
+    _dependency_dll(manager, tmp_path, "local", "1.0.0", (("api", "1.0.0"),))
+    manager.add_library_mod_to_pack(pack.id, "local", "1.0.0")
+    guid = manager.associate_mod("local", "1.0.0", repo="https://github.com/example/local", pack_id=pack.id)
+    assert manager.imported_dependency_plan(pack.id, [guid]).missing == ["api"]
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "fail", "first"])
+def test_partial_local_import(window, monkeypatch, pump_until, outcome):
+    from sailwind_mod_sync.manager import ChangeCancelled
+    from PySide6.QtWidgets import QMessageBox
+    app, win = window
+    result = [ChangeCancelled("cancel") if outcome != "fail" else ValueError("broken")]
+    if outcome != "first":
+        result.insert(0, PinnedMod("local", "1.0.0"))
+    monkeypatch.setattr(win.manager, "import_local_mod", MagicMock(side_effect=result))
+    monkeypatch.setattr(QMessageBox, "critical", MagicMock())
+    monkeypatch.setattr(QMessageBox, "warning", MagicMock())
+    done = MagicMock()
+    monkeypatch.setattr(win, "_local_mods_imported", done)
+    win._import_files(win.current_pack_id(), [Path("one.dll"), Path("two.zip")])
+    assert pump_until(app, lambda: not win._busy)
+    if outcome == "first":
+        assert not done.called
+    else:
+        assert [pin.guid for pin in done.call_args.args[0]] == ["local"]
+
+
 @pytest.mark.parametrize("with_helper", [False, True])
 def test_stale_ship_folder_assets_only(manager, tmp_path, with_helper):
     _dependency_dll(manager, tmp_path, "ShipShape", "1.5.0")

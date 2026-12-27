@@ -1467,7 +1467,8 @@ class Manager:
             page = canonicalize_repo_url(repo)
             entry = next((item for item in self.catalog if same_repo(item.repo, page)), None)
             if entry is None:
-                return self.set_mod_repo(guid, page, pack_id)
+                self.set_mod_repo(guid, page, pack_id)
+                return guid
         if entry is None:
             raise ValueError("No catalog entry or repository to associate")
         page = canonicalize_repo_url(entry.repo)

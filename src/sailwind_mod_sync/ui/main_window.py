@@ -2402,16 +2402,35 @@ class MainWindow(QMainWindow):
         def work(progress):
             snapshot = self.manager.plugin_inventory(self.manager.packs.get(pack_id))
             imported = []
+            stopped = ""
             for path in files:
-                imported.append(self.manager.import_local_mod(
-                    path, pack_id, progress=progress, resolve_conflicts=self._resolve_file_conflicts,
-                    resolve_unowned_folders=self._resolve_unowned_folders,
-                    resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
-                ))
-            return imported, self.manager.affected_consumers(snapshot, {p.guid for p in imported})
+                try:
+                    imported.append(self.manager.import_local_mod(
+                        path, pack_id, progress=progress, resolve_conflicts=self._resolve_file_conflicts,
+                        resolve_unowned_folders=self._resolve_unowned_folders,
+                        resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
+                    ))
+                except BulkRollbackError:
+                    raise
+                except Exception as exc:
+                    if not imported:
+                        raise
+                    reason = "Cancelled" if isinstance(exc, ChangeCancelled) else str(exc)
+                    stopped = f"Stopped at {path.name}: {reason}"
+                    break
+            return imported, self.manager.affected_consumers(snapshot, {p.guid for p in imported}), stopped
+
+        def finished(result):
+            if result is None:
+                return
+            imported, affected, stopped = result
+            if stopped:
+                names = ", ".join(p.guid for p in imported)
+                QMessageBox.warning(self, "Import stopped", f"Imported {names}.\n{stopped}")
+            self._local_mods_imported(imported, before, affected)
 
         before = self._pinned_versions(pack_id)
-        self._run(work, lambda result: self._local_mods_imported(result[0], before, result[1]), f"Importing {files[0].name}…")
+        self._run(work, finished, f"Importing {files[0].name}…")
 
     @_unless_bulk_running
     def _import_missing_mod(self, guid: str) -> None:
@@ -2438,7 +2457,8 @@ class MainWindow(QMainWindow):
             return [imported], self.manager.affected_consumers(snapshot, {imported.guid})
 
         before = self._pinned_versions(pack_id)
-        self._run(work, lambda result: self._local_mods_imported(result[0], before, result[1]), f"Importing {file_path.name}…")
+        self._run(work, lambda result: result and self._local_mods_imported(result[0], before, result[1]),
+                  f"Importing {file_path.name}…")
 
     def _pinned_versions(self, pack_id: str) -> dict[str, str]:
         pack = self.manager.packs.get(pack_id)
