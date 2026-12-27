@@ -2950,6 +2950,33 @@ def test_bulk_update_rollback_names_failing_mod(manager, tmp_path, monkeypatch):
     assert "beta" in failed[0] and "disk full" in failed[0]
 
 
+def test_stale_ship_folder(manager, tmp_path):
+    guid = "ShipShape"
+    _dependency_dll(manager, tmp_path, guid, "1.5.0")
+    pack = manager.packs.create("Old folder")
+    pack.mods.append(PinnedMod(guid, "1.5.0", plugin_folders=["ShipShape_paintable"]))
+    manager.packs.save(pack)
+    assert manager.imported_dependency_plan(pack.id).problems
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.packs.get(pack.id).find_mod(guid).plugin_folders == [guid]
+    assert (manager.packs.plugins_dir(pack.id) / guid / "ShipShape.dll").exists()
+    assert not manager.imported_dependency_plan(pack.id)
+
+
+def test_stale_ship_folder_ambiguous(manager, tmp_path):
+    _dependency_dll(manager, tmp_path, "ShipShape", "1.5.0")
+    pack = manager.packs.create("Wrong identity")
+    pack.mods.append(PinnedMod("ShipShape", "1.5.0", plugin_folders=["Old"]))
+    manager.packs.save(pack)
+    old = manager.packs.plugins_dir(pack.id) / "Old"
+    old.mkdir(parents=True, exist_ok=True)
+    (old / "custom.dll").write_bytes(b"keep me")
+    with pytest.raises(ValueError, match="ShipShape"):
+        manager.resolve_pack_artifacts(pack.id)
+    assert (old / "custom.dll").read_bytes() == b"keep me"
+    assert manager.packs.get(pack.id).find_mod("ShipShape").plugin_folders == ["Old"]
+
+
 def test_retry_locked_plugin(manager, tmp_path, monkeypatch):
     _dependency_dll(manager, tmp_path, "crew", "1.0.0")
     folder = manager.library.mod_extracted("crew", "1.0.0") / "crew"
@@ -2984,3 +3011,38 @@ def test_clear_plugin_cache(manager, tmp_path):
     manager.clear_cache()
     manager.close()
     assert not manager.paths.plugin_cache_file.exists()
+
+
+@pytest.mark.parametrize("with_helper", [False, True])
+def test_stale_ship_folder_assets_only(manager, tmp_path, with_helper):
+    _dependency_dll(manager, tmp_path, "ShipShape", "1.5.0")
+    assets = manager.library.mod_extracted("ShipShape", "1.5.0") / "Assets"
+    assets.mkdir()
+    if with_helper:
+        from plugin_metadata_fixture import managed_dll
+        (assets / "helper.dll").write_bytes(managed_dll(()))
+    pack = manager.packs.create("Partial match")
+    pack.mods.append(PinnedMod("ShipShape", "1.5.0", plugin_folders=["Old", "Assets"]))
+    manager.packs.save(pack)
+    assert manager.imported_dependency_plan(pack.id).problems
+    with pytest.raises(ValueError, match="ShipShape"):
+        manager.resolve_pack_artifacts(pack.id)
+
+
+def test_stale_ship_folder_order_and_rollback(manager, tmp_path):
+    pack = manager.packs.create("Order")
+    for guid in ("Zulu", "Alpha"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+        pack.mods.append(PinnedMod(guid, "1.0.0", plugin_folders=["Old" + guid]))
+    manager.packs.save(pack)
+    plugins = manager.packs.plugins_dir(pack.id)
+    pack = manager.packs.get(pack.id)
+    occupied = plugins / "Alpha"
+    occupied.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ValueError, match="Alpha"):
+        manager.resolve_pack_artifacts(pack.id)
+    assert not (plugins / "Zulu").exists()
+    assert manager.packs.get(pack.id) == pack
+    occupied.rmdir()
+    manager.resolve_pack_artifacts(pack.id)
+    assert [pin.guid for pin in manager.packs.get(pack.id).mods] == ["Zulu", "Alpha"]

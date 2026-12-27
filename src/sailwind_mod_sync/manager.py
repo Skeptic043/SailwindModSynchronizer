@@ -85,6 +85,7 @@ from sailwind_mod_sync.library.special_mods import (
     artifact_ready,
     coop_dll_search_path,
     is_coop_guid,
+    is_mod_active,
     known_repo_for,
     tied_guids,
     tied_pack_guids,
@@ -1233,6 +1234,54 @@ class Manager:
     def dependency_plan(self, pack_id: str, guid: str, key: str) -> DependencyPlan:
         return Resolution(self, pack_id, {guid: key}).solve(guid)
 
+    def _unmatched_package(self, pin: PinnedMod, key: str) -> Path | None:
+        """A nonempty folder selection overrides discovery when syncing a profile."""
+        if not key or not pin.plugin_folders:
+            return None
+        extracted = self.library.mod_extracted(pin.guid, key)
+        if not extracted.is_dir():
+            return None
+        # Asset-only directories cannot satisfy the selection. Match the platform's path semantics.
+        selected = {extracted / name for name in pin.plugin_folders}
+        available = {path for path in extracted.iterdir() if path.is_dir()}
+        if available and available <= selected:
+            return None
+        if not available.intersection(selected):
+            return extracted
+        # Some packages intentionally install a subset. A support DLL alone is not a plugin.
+        plugins, complete = scan_folder(extracted)
+        matching = [p for p in plugins if p.guid.casefold() == pin.guid.casefold()]
+        if complete and any(selected.intersection(p.dll.parents) for p in (matching or plugins)):
+            return None
+        return extracted
+
+    def _repair_package_folders(self, pack: ModPack) -> ModPack:
+        repairs = []
+        for pin in pack.mods:
+            if not is_mod_active(pack, pin):
+                continue
+            key = self.library.pinned_key(pin)
+            extracted = self._unmatched_package(pin, key)
+            if extracted is None:
+                continue
+            folders = [path for path in extracted.iterdir() if path.is_dir()]
+            plugins, complete = scan_folder(extracted)
+            # Never guess which part of a bundle to install or replace a custom folder.
+            if (not complete or len(folders) != 1 or len(plugins) != 1
+                    or plugins[0].guid.casefold() != pin.guid.casefold()
+                    or folders[0] not in plugins[0].dll.parents
+                    or len(pin.plugin_folders) != 1 or tied_guids(pin.guid)
+                    or (self.packs.plugins_dir(pack.id) / pin.plugin_folders[0]).exists()):
+                raise ValueError(f"{pin.guid}: the saved plugin folders do not match the package. "
+                                 "Review the folders before reinstalling this mod.")
+            repairs.append((pin, extracted))
+        if not repairs:
+            return pack
+        with self.packs.changes(pack.id):
+            for pin, extracted in repairs:
+                self._change_pack_mod(pack.id, pin, extracted, install=True, require_artifact=True, repair=True)
+        return self.packs.get(pack.id)
+
     def imported_dependency_plan(self, pack_id: str, guids: Collection[str] | None = None) -> DependencyPlan:
         pack = self.packs.get(pack_id)
         roots = {pin.guid: self._downloaded_key(pin) or "" for pin in pack.mods
@@ -1241,7 +1290,9 @@ class Manager:
         plan = resolution.solve(pack.name)
         if guids is None:
             for guid in roots:
-                if not resolution.plugins[guid]:
+                if self._unmatched_package(pack.find_mod(guid), roots[guid]):
+                    plan.problems.append(f"{guid}: the saved plugin folders do not match the package")
+                elif not resolution.plugins[guid]:
                     plan.problems.append(f"{guid} has no readable plugin declarations")
         return plan
 
@@ -1939,7 +1990,7 @@ class Manager:
     @contextmanager
     def _stage_mod_change(
         self, pack_id: str, pinned: PinnedMod, extracted: Path, *,
-        group_id: str, step: int, install: bool, remove: bool = False,
+        group_id: str, step: int, install: bool, remove: bool = False, repair: bool = False,
         require_artifact: bool = False, required_by: str = "", cache_target: Path | None = None,
         resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
@@ -2058,10 +2109,14 @@ class Manager:
                 pinned.updated_at = previous.updated_at
                 if previous.version != pinned.version:
                     pinned.updated_at = datetime.now(timezone.utc).isoformat()
-            pack.mods = [mod for mod in pack.mods if mod.guid != pinned.guid]
-            if not remove:
-                pack.mods.append(pinned)
-            pack.mods.sort(key=lambda mod: mod.guid.lower())
+            if repair:
+                # Later pins win shared files during sync. Retain the imported order.
+                pack.mods = [pinned if mod.guid == pinned.guid else mod for mod in pack.mods]
+            else:
+                pack.mods = [mod for mod in pack.mods if mod.guid != pinned.guid]
+                if not remove:
+                    pack.mods.append(pinned)
+                pack.mods.sort(key=lambda mod: mod.guid.lower())
             planned_manifest = (json.dumps(pack.to_dict(), indent=2) + "\n").encode("utf-8")
             manifest.write_bytes(planned_manifest)
             (work / "planned-modpack.json").write_bytes(planned_manifest)
@@ -2360,6 +2415,7 @@ class Manager:
                 pinned.plugin_folders = list(meta.plugin_folders)
         self.packs.save(pack)
         if sync_plugins:
+            pack = self._repair_package_folders(pack)
             plugins = self.packs.plugins_dir(pack_id)
             plugins.mkdir(parents=True, exist_ok=True)
             sync_pack_plugins(pack, plugins, self.library, self.packs.pack_dir(pack_id), resolve_conflicts)
