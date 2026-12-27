@@ -104,6 +104,8 @@ class PackView(QWidget):
         self.import_file.setToolTip("Import a .dll or .zip into the library and add it to this pack")
         self.import_file.setEnabled(False)
         self.import_file.clicked.connect(self.import_file_clicked.emit)
+        self.dependencies_button = QPushButton("Check Dependencies")
+        self.dependencies_button.setEnabled(False)
         self.history_button = QPushButton("History")
         self.history_button.setToolTip("Show when mods in this pack were added, changed, enabled, disabled or removed")
         self.history_button.setEnabled(False)
@@ -147,6 +149,7 @@ class PackView(QWidget):
         header.addWidget(self.update_all)
         header.addWidget(self.check_all)
         header.addWidget(self.uncheck_all)
+        header.addWidget(self.dependencies_button)
         header.addWidget(self.history_button)
         header.addWidget(self.import_file)
 
@@ -212,6 +215,7 @@ class PackView(QWidget):
             bool(pack and any(mod.enabled for mod in pack.mods)),
         )
         self._apply_action_state()
+        self.dependencies_button.setEnabled(bool(pack and pack.mods))
         if pack is None:
             self.title.setText("No pack selected")
             self.subtitle.setText("")

@@ -6,6 +6,11 @@ import logging
 import re
 import shutil
 import zipfile
+from uuid import uuid4
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
 
 from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION, DEFAULT_PACK_NAME
@@ -31,9 +36,39 @@ class BulkRollbackError(RuntimeError):
     """An incomplete mod change retained recovery files for the user."""
 
 
+@dataclass
+class _ChangeGroup:
+    pack_id: str
+    stack: ExitStack
+    identifier: str = field(default_factory=lambda: uuid4().hex)
+    markers: set[Path] = field(default_factory=set)
+    after_commit: list[Callable[[], None]] = field(default_factory=list)
+
+
 class PackStore:
     def __init__(self, paths: AppPaths) -> None:
         self.paths = paths
+        self._group = ContextVar("pack_changes", default=None)
+
+    @contextmanager
+    def changes(self, pack_id: str):
+        """Keep each mod's existing rollback scope open until the whole selection succeeds."""
+        current = self._group.get()
+        if current is not None:
+            if current.pack_id != pack_id:
+                raise ValueError("Cannot mix profiles in a dependency review")
+            yield current
+            return
+        self.check_recovery(pack_id)
+        with ExitStack() as stack:
+            group = _ChangeGroup(pack_id, stack)
+            token = self._group.set(group)
+            try:
+                yield group
+            finally:
+                self._group.reset(token)
+        for record in group.after_commit:
+            record()
 
     def list_packs(self) -> list[ModPack]:
         packs: list[ModPack] = []
@@ -70,7 +105,9 @@ class PackStore:
         return self.pack_dir(pack_id) / PACK_FILENAME
 
     def recovery_path(self, pack_id: str) -> Path | None:
+        group = self._group.get()
         return next((marker for marker in self.pack_dir(pack_id).glob(".bulk-*/recovery-required.txt")
+                     if group is None or marker not in group.markers
                      if not (marker.parent / "recovery-resolved.txt").exists()), None)
 
     def check_recovery(self, pack_id: str) -> None:

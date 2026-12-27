@@ -102,6 +102,8 @@ class PackHistoryDialog(QDialog):
             when = format_history_timestamp(entry.timestamp)
             mod_label = entry.mod_name or entry.guid
             action = format_history_action_label(entry)
+            if entry.required_by:
+                action += f" (required by {entry.required_by})"
             version = format_history_version(entry)
             if query:
                 haystack = f"{when} {mod_label} {entry.guid} {action} {version}".lower()

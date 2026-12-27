@@ -25,14 +25,14 @@ def click(monkeypatch):
     return answer
 
 
-@pytest.mark.parametrize("label, expected", [("Add", True), ("Skip", False), ("Cancel", None)])
+@pytest.mark.parametrize("label, expected", [("Apply changes", True), ("Continue without changes", False), ("Cancel", None)])
 def test_mod_question_answers(click, label: str, expected: bool | None) -> None:
     from sailwind_mod_sync.ui.dependency_dialog import ask_dependencies
 
     shown = click(label)
     plan = DependencyPlan("com.example.mod", download=["com.example.api"])
     assert ask_dependencies(plan, "Example", str) is expected
-    assert shown == [["Add", "Cancel", "Skip"]]
+    assert shown == [["Apply changes", "Cancel", "Continue without changes"]]
 
 
 def test_import_with_only_uncataloged_mods_just_informs(click) -> None:

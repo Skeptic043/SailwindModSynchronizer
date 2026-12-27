@@ -2065,13 +2065,13 @@ def test_adding_a_mod_offers_its_required_mods(
     manager.close()
 
 
-def test_a_turned_off_required_mod_comes_back_on_without_asking(paths: AppPaths, tmp_path: Path) -> None:
+def test_approved_disabled_requirement_comes_back_on(paths: AppPaths, tmp_path: Path) -> None:
     manager = _dependency_manager(paths, tmp_path)
     pack = manager.packs.create("Deps")
     manager.add_library_mod_to_pack(pack.id, "com.example.api", "1.0.0")
     manager.set_mod_enabled(pack.id, "com.example.api", False)
 
-    manager.install_mod(pack.id, "com.example.consumer", resolve_dependencies=lambda plan: pytest.fail("asked"))
+    manager.install_mod(pack.id, "com.example.consumer", resolve_dependencies=lambda plan: plan.enable == ["com.example.api"])
 
     assert manager.packs.get(pack.id).find_mod("com.example.api").enabled
     manager.close()
@@ -2283,3 +2283,231 @@ def test_skipped_dependency_needs_consent_before_enable(manager, monkeypatch):
     monkeypatch.setattr(manager, "install_mod", lambda *args, **kwargs: calls.append(args))
     manager.update_mod(pack.id, guid)
     assert calls == [(pack.id, guid)]
+
+def test_skip_dependency_changes_preserves_disabled_pin(manager):
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan
+
+    pack = manager.packs.create("Declined")
+    manager.packs.upsert_mod(pack.id, PinnedMod("api", "1.0", enabled=False))
+    manager.apply_dependency_plan(pack.id, DependencyPlan("consumer", enable=["api"]), add=False)
+    assert not manager.packs.get(pack.id).find_mod("api").enabled
+
+
+def test_local_replacement_without_repo_checks_requirements():
+    from types import SimpleNamespace
+    from sailwind_mod_sync.ui.main_window import MainWindow
+
+    checks = []
+    window = SimpleNamespace(
+        _reload_views=lambda: None, pack_view=SimpleNamespace(reveal_mod=lambda guid: None),
+        statusBar=lambda: SimpleNamespace(showMessage=lambda text: None),
+        current_pack_id=lambda: "pack", manager=SimpleNamespace(mod_display_name=str),
+        _add_imported_dependencies=lambda pack, name, guids: checks.append((pack, guids)),
+        _offer_catalog_association=lambda *args, **kwargs: None,
+    )
+    MainWindow._local_mods_imported(window, [PinnedMod("local", "2.0"), PinnedMod("new", "1.0")],
+                                    {"local": "1.0"})
+    assert checks == [("pack", ["local", "new"])]
+
+
+def test_bundled_plugin_too_old_cannot_be_fixed_by_adding_duplicate(paths, tmp_path, monkeypatch):
+    from sailwind_mod_sync.game.plugin_metadata import PluginDependency, PluginMetadata
+
+    manager = _dependency_manager(paths, tmp_path)
+    pack = manager.packs.create("Bundle")
+    monkeypatch.setattr(manager, "_artifact_plugins", lambda *args: [
+        PluginMetadata("consumer", "A", "1.0", (PluginDependency("api", True, "2.0"),)),
+        PluginMetadata("api", "B", "1.0"),
+    ])
+    plan = manager.dependency_plan(pack.id, "consumer", "1.0")
+    assert plan and not plan.download
+    assert any("api" in line and "2.0" in line for line in plan.problems)
+    manager.close()
+
+
+def test_offline_uncatalogued_provider_is_used(paths, tmp_path):
+    manager = _dependency_manager(paths, tmp_path)
+    manager.catalog = []
+    pack = manager.packs.create("Offline")
+    plan = manager.dependency_plan(pack.id, "com.example.consumer", "1.0.0")
+    assert not plan.missing
+    manager.apply_dependency_plan(pack.id, plan)
+    assert manager.packs.get(pack.id).find_mod("com.example.api").enabled
+    manager.close()
+
+def _dependency_dll(manager, tmp_path, guid, version, deps=(), conflicts=(), *, declared=None, extra=()):
+    from plugin_metadata_fixture import managed_dll
+
+    archive = _zip_with(tmp_path / f"{guid}-{version}.zip", {
+        f"{guid}/{guid}.dll": managed_dll(((guid, guid, declared or version), *extra),
+                                         dependencies=deps, incompatibilities=conflicts),
+    })
+    manager.library.ingest_mod_zip(guid, version, archive, version_raw=version, repo="", source_url=archive.name)
+
+
+def test_pack_audit_respects_highest_minimum_and_deferred_version(manager, tmp_path):
+    pack = manager.packs.create("Audit")
+    for guid, minimum in (("first", "1.5.0"), ("second", "2.0.0")):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0", (("api", minimum), ("optional", 2)))
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    for version in ("1.0.0", "1.5.0", "2.0.0"):
+        _dependency_dll(manager, tmp_path, "api", version)
+    manager.add_library_mod_to_pack(pack.id, "api", "1.0.0")
+    manager.set_update_preference(pack.id, "api", "", True)
+    plan = manager.imported_dependency_plan(pack.id)
+    assert plan.cached == {"api": "2.0.0"}
+    assert not plan.problems and not plan.missing
+    assert plan.deferred == {"api": "Paused"}
+    assert {r.owner for r in plan.reasons["api"]} == {"first", "second"}
+    manager.review_dependencies(pack.id, plan, lambda p: False)
+    assert manager.packs.get(pack.id).find_mod("api").version == "1.0.0"
+    manager.review_dependencies(pack.id, plan, lambda p: True)
+    pin = manager.packs.get(pack.id).find_mod("api")
+    assert pin.version == "2.0.0" and pin.updates_paused
+    assert not manager.imported_dependency_plan(pack.id)
+    assert any(e.required_by for e in manager.pack_history(pack.id, guid="api"))
+
+
+def test_progressive_review_downloads_only_after_consent(manager, tmp_path, monkeypatch):
+    pack = manager.packs.create("Chain")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("middle", 1),))
+    for guid in ("middle", "bottom"):
+        manager.catalog.append(CatalogEntry(name=guid, repo=f"https://github.com/example/{guid}", guids=[guid],
+                                            primary_guid=guid, latest_raw="v1.0.0", latest_version="1.0.0",
+                                            available=True))
+    calls = []
+
+    def fetch(guid, repo, version, raw, progress):
+        assert calls[-1] == [guid]
+        _dependency_dll(manager, tmp_path, guid, version, (("bottom", 1),) if guid == "middle" else ())
+        return version, repo
+
+    def review(plan):
+        assert not manager.packs.get(pack.id).mods
+        calls.append(list(plan.fetch))
+        return True
+
+    monkeypatch.setattr(manager, "_cache_release", fetch)
+    manager.add_library_mod_to_pack(pack.id, "consumer", "1.0.0", resolve_dependencies=review)
+    assert calls == [["middle"], ["bottom"], []]
+    assert [e.guid for e in reversed(manager.pack_history(pack.id))] == ["bottom", "middle", "consumer"]
+
+
+def test_declared_version_beats_cached_release_tag(manager, tmp_path):
+    pack = manager.packs.create("Old")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", "2.0.0"),))
+    _dependency_dll(manager, tmp_path, "api", "3.0.0", declared="1.0.0")
+    manager.catalog.append(CatalogEntry(name="api", repo="https://github.com/example/api", guids=["api"],
+                                        primary_guid="api", latest_raw="v3.0.0", latest_version="3.0.0", available=True))
+    plan = manager.dependency_plan(pack.id, "consumer", "1.0.0")
+    assert plan.problems and not plan.fetch and not plan.cached
+
+
+def test_newly_enabled_bundle_conflicts_and_reverse_incompatibility(manager, tmp_path):
+    pack = manager.packs.create("Conflict")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", 1),))
+    _dependency_dll(manager, tmp_path, "api", "1.0.0", extra=(("duplicate", "Extra", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "duplicate", "1.0.0", conflicts=("consumer",))
+    for guid in ("duplicate", "api"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    manager.set_mod_enabled(pack.id, "api", False)
+    plan = manager.dependency_plan(pack.id, "consumer", "1.0.0")
+    assert any("incompatible" in line for line in plan.problems)
+    assert any("Multiple providers" in line for line in plan.problems)
+
+
+def test_cycle_in_cached_dependencies_is_reported(manager, tmp_path):
+    pack = manager.packs.create("Cycle")
+    for guid, target in (("first", "second"), ("second", "first")):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0", ((target, 1),))
+    plan = manager.dependency_plan(pack.id, "first", "1.0.0")
+    assert any("Circular" in line for line in plan.problems)
+
+def test_drop_unlisted_dll_then_replace_from_disk(window, tmp_path, monkeypatch):
+    import time
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+    from PySide6.QtWidgets import QMessageBox
+    from plugin_metadata_fixture import managed_dll
+
+    app, win = window
+    manager = win.manager
+    pack_id = win.current_pack_id()
+    reviews, errors = [], []
+    monkeypatch.setattr(win, "_offer_catalog_association", lambda *args, **kwargs: None)
+    monkeypatch.setattr(win, "_ask_dependencies", lambda plan, *args: reviews.append(plan.cached) or True)
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: errors.append(text))
+    path = tmp_path / "Local.dll"
+    for version, dep in (("1.0.0", "first.api"), ("2.0.0", "second.api")):
+        _dependency_dll(manager, tmp_path, dep, "1.0.0")
+        path.write_bytes(managed_dll((("example.local", "Local", version),), dependencies=((dep, 1),)))
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(path))])
+        event = QDropEvent(QPointF(), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton,
+                           Qt.KeyboardModifier.NoModifier)
+        win.dropEvent(event)
+        assert event.isAccepted()
+        deadline = time.monotonic() + 8
+        while win._busy and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.005)
+        assert not errors and not win._busy
+        assert reviews[-1] == {dep: "1.0.0"}
+        pack = manager.packs.get(pack_id)
+        assert pack.find_mod(dep).enabled and pack.find_mod("example.local").version == version
+        assert not manager.imported_dependency_plan(pack_id)
+    assert len(reviews) == 2
+
+
+def test_bulk_update_reviews_replacements_together(manager, tmp_path, monkeypatch):
+    pack = manager.packs.create("Bulk")
+    _dependency_dll(manager, tmp_path, "shared", "1.0.0")
+    for guid in ("a", "b"):
+        manager.catalog.append(CatalogEntry(name=guid, repo=f"https://github.com/example/{guid}", guids=[guid],
+                                            primary_guid=guid, latest_raw="v2.0.0", latest_version="2.0.0",
+                                            available=True))
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+        _dependency_dll(manager, tmp_path, guid, "2.0.0", (("shared", 1),))
+    monkeypatch.setattr(manager, "_cache_release", lambda guid, repo, version, raw, progress: (version, repo))
+    reviews = []
+    updated, failed = manager.update_mods(pack.id, ["a", "b"], resolve_dependencies=lambda p: reviews.append(p) or True)
+    assert not failed and len(updated) == 2 and len(reviews) == 1
+    assert {r.owner for r in reviews[0].reasons["shared"]} == {"a", "b"}
+    assert manager.packs.get(pack.id).find_mod("shared").enabled
+
+def test_failed_root_restores_dependency_files_manifest_and_history(manager, tmp_path, monkeypatch):
+    pack = manager.packs.create("Atomic")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", "2.0.0"),))
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "api", "2.0.0")
+    manager.add_library_mod_to_pack(pack.id, "api", "1.0.0")
+    original = manager.packs.manifest_path(pack.id).read_bytes()
+    dll = manager.packs.plugins_dir(pack.id) / "api" / "api.dll"
+    old = dll.read_bytes()
+    events = manager.pack_history(pack.id)
+    real_replace = Path.replace
+
+    def fail_root(source, target):
+        if target == manager.packs.plugins_dir(pack.id) / "consumer":
+            assert dll.read_bytes() != old
+            raise OSError("simulated install failure")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", fail_root)
+    with pytest.raises(OSError, match="simulated install failure"):
+        manager.add_library_mod_to_pack(pack.id, "consumer", "1.0.0", resolve_dependencies=lambda plan: True)
+    assert dll.read_bytes() == old
+    assert manager.packs.manifest_path(pack.id).read_bytes() == original
+    assert manager.pack_history(pack.id) == events
+    assert not manager.bulk_recovery_path(pack.id)
+
+def test_replacement_dropping_bundled_plugin_warns_existing_consumer(manager, tmp_path):
+    pack = manager.packs.create("Existing")
+    _dependency_dll(manager, tmp_path, "provider", "1.0.0", extra=(("bundled", "Extra", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "provider", "2.0.0")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("bundled", 1),))
+    for guid in ("provider", "consumer"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    plan = manager.dependency_plan(pack.id, "provider", "2.0.0")
+    assert any("consumer" in line and "bundled" in line for line in plan.problems)

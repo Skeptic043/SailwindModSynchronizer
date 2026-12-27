@@ -221,6 +221,12 @@ def test_imported_mod_shows_its_readme_and_refills_keep_the_selected_mod(window,
     before = win._pinned_versions(pack_id)
     bravo = pin("bravo")
     win._local_mods_imported([bravo], before)
+    from PySide6.QtTest import QTest
+    for _ in range(500):
+        if not win._busy:
+            break
+        QTest.qWait(10)
+    assert not win._busy
     app.processEvents()
     assert selected_repo() == bravo.repo
     assert shown[-1] == bravo.repo

@@ -24,6 +24,7 @@ class PackHistoryEntry:
     mod_name: str = ""
     from_version: str = ""
     to_version: str = ""
+    required_by: str = ""
 
     def to_dict(self) -> dict[str, str]:
         data: dict[str, str] = {
@@ -37,6 +38,8 @@ class PackHistoryEntry:
             data["from_version"] = self.from_version
         if self.to_version:
             data["to_version"] = self.to_version
+        if self.required_by:
+            data["required_by"] = self.required_by
         return data
 
     @classmethod
@@ -51,6 +54,7 @@ class PackHistoryEntry:
         return cls(
             timestamp=timestamp,
             action=action,
+            required_by=str(data.get("required_by") or "").strip(),
             guid=guid,
             mod_name=str(data.get("mod_name") or "").strip(),
             from_version=str(data.get("from_version") or "").strip(),
