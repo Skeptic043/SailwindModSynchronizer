@@ -2301,7 +2301,7 @@ def test_local_replacement_without_repo_checks_requirements():
     window = SimpleNamespace(
         _reload_views=lambda: None, pack_view=SimpleNamespace(reveal_mod=lambda guid: None),
         statusBar=lambda: SimpleNamespace(showMessage=lambda text: None),
-        current_pack_id=lambda: "pack", manager=SimpleNamespace(mod_display_name=str),
+        current_pack_id=lambda: "pack", _dependency_name=str,
         _add_imported_dependencies=lambda pack, name, guids: checks.append((pack, guids)),
         _offer_catalog_association=lambda *args, **kwargs: None,
     )
@@ -3040,6 +3040,18 @@ def test_partial_local_import(window, monkeypatch, pump_until, outcome):
         assert not done.called
     else:
         assert [pin.guid for pin in done.call_args.args[0]] == ["local"]
+
+
+def test_prompt_reuses_names(window, monkeypatch):
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan
+    from sailwind_mod_sync.ui.dependency_dialog import dependency_lines
+    _, win = window
+    scan = MagicMock(wraps=win.manager.library.list_mods)
+    monkeypatch.setattr(win.manager.library, "list_mods", scan)
+    monkeypatch.setattr("sailwind_mod_sync.ui.main_window.ask_dependencies",
+                        lambda plan, name, display, *args, **kw: dependency_lines(plan, display))
+    assert len(win._ask_dependencies(DependencyPlan("a", enable=["b", "c"]))) == 2
+    assert scan.call_count <= 1
 
 
 @pytest.mark.parametrize("with_helper", [False, True])

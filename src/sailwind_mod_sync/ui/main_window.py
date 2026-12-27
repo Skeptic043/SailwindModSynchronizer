@@ -1835,12 +1835,16 @@ class MainWindow(QMainWindow):
         """Ask on the GUI thread whether to add what ``plan`` needs: True adds it, False skips it, None cancels."""
         return self._gui_call(self._ask_dependencies, plan)
 
+    def _dependency_name(self, guid: str) -> str:
+        # The current view already resolved library names. New requirements may only be in the catalog.
+        return self._package_names.get(guid) or self.manager.mod_display_name(guid, library_entries=(), packs=())
+
     def _ask_dependencies(self, plan: DependencyPlan, name: str = "", imported: bool = False) -> bool | None:
         waiting = self._progress_timer.isActive()
         self._progress_timer.stop()
         try:
             return ask_dependencies(
-                plan, name or self.manager.mod_display_name(plan.mod), self.manager.mod_display_name,
+                plan, name or self._dependency_name(plan.mod), self._dependency_name,
                 QApplication.activeModalWidget() or self, imported=imported,
             )
         finally:
@@ -1917,8 +1921,7 @@ class MainWindow(QMainWindow):
                 return
             if answer:
                 targets.extend(dependents)
-        names = {mod.guid: self.manager.mod_display_name(mod.guid, plugin_folders=list(mod.plugin_folders), repo=mod.repo)
-                 for mod in self.manager.packs.get(pack_id).mods}
+        names = self._package_names
         for target in targets:
             try:
                 self.manager.packs.remove_mod(pack_id, target, names=names)
@@ -1958,7 +1961,7 @@ class MainWindow(QMainWindow):
         if not plan:
             return False
         self.pack_view.refresh_enabled(self.manager.packs.get(pack_id))
-        title = f"{operation.title()} {self.manager.mod_display_name(guid)}"
+        title = f"{operation.title()} {self._dependency_name(guid)}"
         if plan.problems or plan.missing:
             title += " — no verified replacement available"
         else:
@@ -1987,7 +1990,7 @@ class MainWindow(QMainWindow):
         self._start_mod_changes(pack_id, True, guid=guid, check_dependencies=True)
 
     def _ask_dependents(self, guid: str, dependents: list[str], action: str) -> bool | None:
-        name = self.manager.mod_display_name
+        name = self._dependency_name
         return ask_dependents(name(guid), [name(item) for item in dependents], action, self)
 
     @_unless_bulk_running
@@ -2159,11 +2162,7 @@ class MainWindow(QMainWindow):
                             QMessageBox.warning(self, "Could not associate", str(exc))
                             continue
                     continue
-            name = labels.get(pin.guid) or self.manager.mod_display_name(
-                pin.guid,
-                plugin_folders=list(pin.plugin_folders),
-                repo=pin.repo,
-            )
+            name = labels.get(pin.guid) or self._dependency_name(pin.guid)
             targets.append(
                 AssociateTarget(
                     guid=pin.guid,
@@ -2475,7 +2474,7 @@ class MainWindow(QMainWindow):
         self._offer_catalog_association(list(imported), pack_id=pack_id)
         if pack_id:
             guids = list(dict.fromkeys([*(item.guid for item in imported), *affected]))
-            self._add_imported_dependencies(pack_id, ", ".join(map(self.manager.mod_display_name, guids)), guids)
+            self._add_imported_dependencies(pack_id, ", ".join(map(self._dependency_name, guids)), guids)
 
     def _installed_pack_name(self) -> str | None:
         pack_id = self.manager.config.installed_pack_id
@@ -2827,7 +2826,7 @@ class MainWindow(QMainWindow):
                         tied = {partner.casefold() for partner in tied_guids(guid)}
                         needed = [g for g in plan.enable if g.casefold() not in tied]
                         if needed or plan.disable or plan.download or plan.update or plan.problems or plan.missing:
-                            name = self.manager.mod_display_name
+                            name = self._dependency_name
                             with self.manager.packs.changes(pack_id):
                                 def ask(review):
                                     enable_now = [g for g in review.enable if g.casefold() not in tied]
