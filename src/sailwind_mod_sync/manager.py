@@ -60,7 +60,7 @@ from sailwind_mod_sync.fileutil import atomic_write_json
 from sailwind_mod_sync.game.plugin_metadata import (
     PluginDependency,
     PluginMetadata,
-    folder_plugins,
+    scan_folder,
     outside_dependencies,
 )
 from sailwind_mod_sync.game.scan_plugins import (
@@ -1084,16 +1084,17 @@ class Manager:
                 return
         if current is not None and not current.enabled and coop_enabled:
             self._set_bulk_mod_enabled(pack_id, PLAYER_MODEL_GUID, True, resolve_conflicts)
+
     def _load_plugin_cache(self) -> dict[str, dict]:
         path = self.paths.plugin_cache_file
         if not path.is_file():
             return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             log.warning("Could not read plugin cache %s: %s", path, exc)
             return {}
-        if not isinstance(data, dict) or data.get("version") != 1:
+        if not isinstance(data, dict) or data.get("version") != 2:
             return {}
         entries = data.get("entries")
         return dict(entries) if isinstance(entries, dict) else {}
@@ -1104,7 +1105,7 @@ class Manager:
                 generation = self._plugin_cache_generation
                 if generation == self._plugin_cache_saved_generation:
                     return
-                payload = {"version": 1, "entries": dict(self._disk_plugin_cache)}
+                payload = {"version": 2, "entries": dict(self._disk_plugin_cache)}
             try:
                 atomic_write_json(self.paths.plugin_cache_file, payload)
             except OSError as exc:
@@ -1123,7 +1124,10 @@ class Manager:
         except OSError:
             written = 0
         extracted = self.library.mod_extracted(guid, key)
-        fingerprint = _artifact_fingerprint(written, extracted)
+        try:
+            fingerprint = _artifact_fingerprint(written, extracted)
+        except OSError:
+            return scan_folder(extracted)[0]
         cache_key = (guid, key, fingerprint)
         disk_key = f"{guid}\0{key}"
         disk_fp = [written, [list(item) for item in fingerprint[1]]]
@@ -1137,7 +1141,9 @@ class Manager:
                 if restored is not None:
                     self._plugin_cache[cache_key] = restored
                     return restored
-            plugins = folder_plugins(extracted)
+            plugins, complete = scan_folder(extracted, [extracted / rel for rel, _, _ in fingerprint[1]])
+            if not complete:
+                return plugins
             self._plugin_cache[cache_key] = plugins
             self._disk_plugin_cache[disk_key] = {
                 "fingerprint": disk_fp,
@@ -1181,7 +1187,10 @@ class Manager:
             return []
         with self._plugin_cache_lock:
             if cache_key not in self._plugin_cache:
-                self._plugin_cache[cache_key] = folder_plugins(folder)
+                plugins, complete = scan_folder(folder)
+                if not complete:
+                    return plugins
+                self._plugin_cache[cache_key] = plugins
             return self._plugin_cache[cache_key]
 
     def dependents(self, pack_id: str, guid: str, *, enabled_only: bool = False) -> list[str]:
@@ -2711,6 +2720,8 @@ class Manager:
             paths.library_bepinex,
             paths.updates_dir,
         ]
+        if paths.plugin_cache_file.is_file():
+            targets.append(paths.plugin_cache_file)
         targets.extend(
             entry.path for entry in self.library.list_mods() if include_imported or artifact_source(entry.meta)
         )
@@ -2731,6 +2742,8 @@ class Manager:
         """
         result = CacheClearResult(freed_bytes=0)
         for target in self.cache_targets(include_imported=include_imported):
+            if target == self.paths.plugin_cache_file:
+                continue
             if progress:
                 progress(f"Deleting {target.relative_to(self.paths.root)}…")
             size = dir_size(target)
@@ -2744,6 +2757,18 @@ class Manager:
                 result.failures.append(f"{target}: {exc}")
                 continue
             result.freed_bytes += size
+        with self._plugin_cache_write_lock, self._plugin_cache_lock:
+            cache = self.paths.plugin_cache_file
+            if cache.is_file():
+                try:
+                    size = cache.stat().st_size
+                    cache.unlink()
+                    result.freed_bytes += size
+                except OSError as exc:
+                    result.failures.append(f"{cache}: {exc}")
+            self._disk_plugin_cache.clear()
+            self._plugin_cache.clear()
+            self._plugin_cache_generation = self._plugin_cache_saved_generation = 0
         self._remove_empty_mod_folders()
         self.paths.ensure()
         self.catalog = load_cached_catalog(self.paths) or []
@@ -2785,10 +2810,7 @@ def _artifact_fingerprint(metadata_mtime: int, extracted: Path) -> tuple[int, tu
     dlls: list[tuple[str, int, int]] = []
     if extracted.is_dir():
         for dll in sorted(extracted.rglob("*.dll")):
-            try:
-                st = dll.stat()
-            except OSError:
-                continue
+            st = dll.stat()
             dlls.append((dll.relative_to(extracted).as_posix(), st.st_size, st.st_mtime_ns))
     return (metadata_mtime, tuple(dlls))
 

@@ -36,6 +36,7 @@ class PluginMetadata:
 class MetadataResult:
     status: Literal["plugin", "managed-helper", "native", "unsupported"]
     plugins: tuple[PluginMetadata, ...] = ()
+    read_failed: bool = False
 
 
 def _compressed_uint(data: bytes, offset: int) -> tuple[int, int]:
@@ -135,10 +136,22 @@ def _incompatibility(signature: bytes, blob: bytes) -> str | None:
 
 def folder_plugins(folder: Path) -> list[PluginMetadata]:
     """Return the plugins every DLL under ``folder`` declares."""
-    if not folder.is_dir():
-        return []
-    return [replace(plugin, dll=dll) for dll in sorted(folder.rglob("*.dll"))
-            for plugin in read_plugin_metadata(dll).plugins]
+    return scan_folder(folder)[0]
+
+
+def scan_folder(folder: Path, dlls: list[Path] | None = None) -> tuple[list[PluginMetadata], bool]:
+    """Keep readable declarations but never cache a partial inventory."""
+    plugins = []
+    complete = folder.is_dir()
+    if complete:
+        if dlls is None:
+            dlls = sorted(folder.rglob("*.dll"))
+        for dll in dlls:
+            result = read_plugin_metadata(dll)
+            if result.read_failed:
+                complete = False
+            plugins.extend(replace(plugin, dll=dll) for plugin in result.plugins)
+    return plugins, complete
 
 
 def outside_dependencies(plugins: list[PluginMetadata]) -> list[PluginDependency]:
@@ -225,7 +238,9 @@ def read_plugin_metadata(path: Path) -> MetadataResult:
             for owner, plugin in plugins
         )
         return MetadataResult("plugin", found_plugins) if found_plugins else MetadataResult("managed-helper")
-    except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError,
+    except OSError:
+        return MetadataResult("unsupported", read_failed=True)
+    except (ValueError, TypeError, AttributeError, IndexError, KeyError,
             OverflowError, struct.error, dnfile.PEFormatError, dnfile.errors.dnFormatError):
         return MetadataResult("unsupported")
     finally:

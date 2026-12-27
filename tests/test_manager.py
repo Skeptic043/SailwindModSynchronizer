@@ -2895,13 +2895,13 @@ def test_plugin_cache_persists_across_managers_and_invalidates_on_change(manager
 
     reloaded = Manager(paths=manager.paths, config=manager.config, http=manager.http)
     calls = []
-    real_folder_plugins = manager_module.folder_plugins
+    real_scan_folder = manager_module.scan_folder
 
-    def counted_folder_plugins(folder):
+    def counted_scan_folder(folder, *args):
         calls.append(folder)
-        return real_folder_plugins(folder)
+        return real_scan_folder(folder, *args)
 
-    monkeypatch.setattr(manager_module, "folder_plugins", counted_folder_plugins)
+    monkeypatch.setattr(manager_module, "scan_folder", counted_scan_folder)
     inv2 = reloaded.plugin_inventory(reloaded.packs.get(pack.id))
     assert not calls
     assert inv2.plugins["consumer"] == expected
@@ -2948,3 +2948,39 @@ def test_bulk_update_rollback_names_failing_mod(manager, tmp_path, monkeypatch):
     assert updated == []
     assert len(failed) == 1
     assert "beta" in failed[0] and "disk full" in failed[0]
+
+
+def test_retry_locked_plugin(manager, tmp_path, monkeypatch):
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0")
+    folder = manager.library.mod_extracted("crew", "1.0.0") / "crew"
+    from plugin_metadata_fixture import managed_dll
+    child = folder / "api.dll"
+    child.write_bytes(managed_dll((("api", "API", "1.0.0"),)))
+    original = Path.open
+
+    def locked(path, *args, **kwargs):
+        if path == child:
+            raise PermissionError("busy")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "open", locked)
+        assert len(manager._artifact_plugins("crew", "1.0.0")) == 1
+        manager._save_plugin_cache()
+    fresh = Manager(paths=manager.paths, config=manager.config, http=manager.http)
+    for app in (fresh, manager):
+        assert len(app._artifact_plugins("crew", "1.0.0")) == 2
+
+
+def test_invalid_plugin_cache_bytes(manager):
+    manager.paths.plugin_cache_file.write_bytes(b"\xff")
+    assert manager._load_plugin_cache() == {}
+
+
+def test_clear_plugin_cache(manager, tmp_path):
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0")
+    manager._artifact_plugins("crew", "1.0.0")
+    manager._save_plugin_cache()
+    manager.clear_cache()
+    manager.close()
+    assert not manager.paths.plugin_cache_file.exists()
