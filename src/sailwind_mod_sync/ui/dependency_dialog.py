@@ -31,7 +31,7 @@ def dependency_lines(plan: DependencyPlan, display_name: Callable[[str], str]) -
         for r in plan.reasons.get(guid, []):
             minimum = f" ≥ {r.minimum_version}" if r.minimum_version else ""
             lines.append(f"    {display_name(r.owner)} requires {r.guid}{minimum}")
-    return lines + plan.problems
+    return [line for problem in plan.problems for line in problem.splitlines()] + lines
 
 
 def _joined(names: list[str]) -> str:
@@ -99,7 +99,7 @@ def ask_dependencies(
         box.setDetailedText("\n".join(lines))
     box.setText(text)
     if plan.problems:
-        box.setInformativeText("Resolve the reported conflicts in the pack, then check dependencies again.")
+        box.setInformativeText("After making changes, run Tools → Check Dependencies again.")
     elif plan.fetch:
         box.setInformativeText("Download to the library for inspection? Review again before changing the pack.")
     elif plan.missing:

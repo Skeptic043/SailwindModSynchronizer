@@ -330,8 +330,6 @@ class MainWindow(QMainWindow):
         self.pack_view.remove_requested.connect(self._remove_mod)
         self.pack_view.version_requested.connect(self._set_pack_mod_version)
         self.pack_view.browse_versions_requested.connect(self._browse_pack_mod_versions)
-        self.pack_view.dependencies_button.clicked.connect(self._check_dependencies)
-        self.pack_view.history_requested.connect(self._show_pack_history)
         self.pack_view.mod_history_requested.connect(self._show_mod_history)
         self.catalog_view.install_requested.connect(self._install_from_catalog)
         self.catalog_view.refresh_clicked.connect(self._refresh_catalog)
@@ -429,6 +427,10 @@ class MainWindow(QMainWindow):
         scan_action = downloads_menu.addAction("Check for mod updates")
         scan_action.setStatusTip("Check GitHub and GitLab for newer catalog versions")
         scan_action.triggered.connect(self._scan_updates)
+        self.dependencies_action = downloads_menu.addAction("Check Dependencies")
+        self.dependencies_action.triggered.connect(self._check_dependencies)
+        self.pack_history_action = downloads_menu.addAction("Pack Event History")
+        self.pack_history_action.triggered.connect(self._show_pack_history)
         downloads_menu.addSeparator()
         open_appdata = downloads_menu.addAction("Open AppData")
         open_appdata.setStatusTip("Open the Sailwind Mod Synchronizer data folder in File Explorer")
@@ -685,7 +687,10 @@ class MainWindow(QMainWindow):
         self._refresh_launch_buttons()
         for action in self._profile_open_actions:
             action.setEnabled(bool(self.current_pack_id()))
-        self.export_logs_action.setEnabled(bool(self.current_pack_id()) and not self._busy)
+        selected = bool(self.current_pack_id()) and not self._busy
+        self.export_logs_action.setEnabled(selected)
+        self.pack_history_action.setEnabled(selected)
+        self.dependencies_action.setEnabled(selected and not self._mod_scan_running and self.pack_view.table.rowCount() > 0)
         self.pack_view.set_actions_blocked(
             self._busy or self._mod_scan_running,
             "Checking for updates…" if self._mod_scan_running else "",

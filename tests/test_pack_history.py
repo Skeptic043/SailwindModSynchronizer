@@ -260,13 +260,7 @@ def test_pack_history_dialog_pack_view_and_mod_details_history_button() -> None:
 
     view = PackView()
     try:
-        assert not view.history_button.isEnabled()
         view.set_pack(ModPack(id="v", name="Voyage", mods=[PinnedMod(guid="com.example.compass", version="1.1.0")]), [])
-        assert view.history_button.isEnabled()
-        history_signals: list[str] = []
-        view.history_requested.connect(lambda: history_signals.append("pack"))
-        view.history_button.click()
-        assert history_signals == ["pack"]
 
         # The row menu opens the history of its own mod.
         mod_signals: list[str] = []
@@ -277,3 +271,29 @@ def test_pack_history_dialog_pack_view_and_mod_details_history_button() -> None:
     finally:
         view.deleteLater()
     app.processEvents()
+
+def test_tools_actions_use_current_pack(window, monkeypatch):
+    from sailwind_mod_sync.ui import main_window
+
+    _, win = window
+    calls = []
+    monkeypatch.setattr(win, "_add_imported_dependencies", lambda pid, name, guids: calls.append((pid, guids)))
+    monkeypatch.setattr(main_window.PackHistoryDialog, "exec", lambda dlg: calls.append(dlg.windowTitle()))
+    pack = win.manager.packs.create("My Test Pack")
+    win._reload_packs(select_id=pack.id)
+    win._reload_views()
+    tools = next(a.menu() for a in win.menuBar().actions() if a.text() == "Tools")
+    actions = {a.text(): a for a in tools.actions()}
+    check = actions["Check Dependencies"]
+    history = actions["Pack Event History"]
+    assert not check.isEnabled()
+    history.trigger()
+    assert "My Test Pack" in calls[0] and "Pack Event History" in calls[0]
+    win.manager.packs.upsert_mod(pack.id, PinnedMod("local", "1.0"))
+    win._reload_views()
+    check.trigger()
+    assert calls[-1] == (pack.id, None)
+    win._busy = True
+    win._update_bulk_actions_availability()
+    assert not history.isEnabled() and not check.isEnabled()
+    win._busy = False

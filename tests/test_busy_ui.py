@@ -901,6 +901,8 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
         assert download_items == [
             "Manage downloads…",
             "Check for mod updates",
+            "Check Dependencies",
+            "Pack Event History",
             "",
             "Open AppData",
             "Open Plugins Folder",

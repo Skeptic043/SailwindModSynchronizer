@@ -128,6 +128,45 @@ class Resolution:
         plan.fetch[guid] = Release(repo, raw or "", size)
         return None
 
+    def _duplicate(self, key: str, copies: list[Provider]) -> str:
+        """Explain which pack rows supply the plugin and how to keep just one copy."""
+        packages = list(dict.fromkeys(p.pin_guid for p in copies))
+        proposed = self.proposed | self.selected.keys()
+        names = {}
+        rows = []
+        for guid in packages:
+            pin = self.pins.get(guid)
+            names[guid] = self.manager.mod_display_name(
+                guid, plugin_folders=pin.plugin_folders if pin else [], repo=pin.repo if pin else "",
+                library_entries=[], packs=[self.pack],
+            ) or guid
+            versions = ", ".join(p.version or "unknown" for p in copies if p.pin_guid == guid)
+            label = names[guid]
+            if label.casefold() != guid.casefold():
+                label += f" ({guid})"
+            state = "proposed" if guid in proposed else "enabled" if pin.enabled else "disabled"
+            rows.append(f"• {label} supplies {versions} ({state})")
+        plugin = next((p.name for g in packages for p in self.plugins[g] if p.guid.casefold() == key), "")
+        title = f"{plugin} ({key})" if plugin else key
+        standalone = next((g for g in packages if g.casefold() == key and len(self.plugins[g]) == 1), None)
+        if len(packages) == 1:
+            advice = (f"The same package includes multiple copies. Choose a different release of {names[packages[0]]} "
+                      "that includes only one copy.")
+        elif proposed.intersection(packages):
+            advice = ("Choose a different release of the proposed mod without the duplicate plugin. "
+                      "If the other mod is already enabled, you can uncheck it on the Pack tab and retry.")
+        elif not all(p.enabled for p in copies):
+            advice = ("On the Pack tab, enable only one of these mods. If another is already enabled, "
+                      "leave the second one off or use a version without the bundled plugin.")
+        elif standalone and len(copies) == 2 and len({p.version for p in copies}) == 1 and copies[0].version:
+            bundle = next(g for g in packages if g != standalone)
+            advice = (f"{names[bundle]} already includes this version. On the Pack tab, uncheck the "
+                      f"standalone {names[standalone]} and keep {names[bundle]} enabled.")
+        else:
+            advice = ("On the Pack tab, uncheck all but one of these mods. If you need both mods, "
+                      "choose a version that omits the bundled plugin.")
+        return "\n".join([f"{title} appears more than once.", *rows, advice])
+
     def solve(self, name: str) -> DependencyPlan:
         # Rebuild the graph when a cached replacement changes the plugins or edges it supplies.
         states = set()
@@ -169,7 +208,7 @@ class Resolution:
             projected = [p for p in items if p.enabled or p.pin_guid in plan.enable]
             conflicts = duplicates.get(key, projected)
             if len(conflicts) > 1 and any(item.pin_guid in touched for item in conflicts):
-                plan.problems.append(f"Multiple providers for {key}: " + ", ".join(p.pin_guid for p in conflicts))
+                plan.problems.append(self._duplicate(key, conflicts))
         for guid in plan.missing:
             choices = self.library_packages(guid)
             if len(choices) > 1:

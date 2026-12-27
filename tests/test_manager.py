@@ -2413,7 +2413,7 @@ def test_newly_enabled_bundle_conflicts_and_reverse_incompatibility(manager, tmp
     manager.set_mod_enabled(pack.id, "api", False)
     plan = manager.dependency_plan(pack.id, "consumer", "1.0.0")
     assert any("incompatible" in line for line in plan.problems)
-    assert any("Multiple providers" in line for line in plan.problems)
+    assert any("duplicate" in line and "api" in line and "enable" in line.lower() for line in plan.problems)
 
 
 def test_cycle_in_cached_dependencies_is_reported(manager, tmp_path):
@@ -2511,3 +2511,37 @@ def test_replacement_dropping_bundled_plugin_warns_existing_consumer(manager, tm
         manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
     plan = manager.dependency_plan(pack.id, "provider", "2.0.0")
     assert any("consumer" in line and "bundled" in line for line in plan.problems)
+
+def test_duplicate_names_packages_and_how_to_keep_bundle(manager, tmp_path):
+    pack = manager.packs.create("Dupe")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "crew", "2.0.0", extra=(("api", "Friendly API", "1.0.0"),))
+    for guid in ("api", "crew"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0" if guid == "api" else "2.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    report = " ".join(plan.problems)
+    assert all(word in report for word in ("api", "crew", "1.0.0", "Pack", "standalone", "uncheck"))
+    manager.set_mod_enabled(pack.id, "api", False)
+    assert not manager.imported_dependency_plan(pack.id)
+
+
+def test_difficulty_uses_the_actual_dll_declarations(manager, tmp_path):
+    pack = manager.packs.create("Difficulty")
+    guid = "com.nandbrew.sailwinddifficulty"
+    _dependency_dll(manager, tmp_path, guid, "1.1.2")
+    manager.add_library_mod_to_pack(pack.id, guid, "1.1.2")
+    assert not manager.imported_dependency_plan(pack.id)
+    _dependency_dll(manager, tmp_path, guid, "1.1.3", (("custom.helper", 1),))
+    manager.add_library_mod_to_pack(pack.id, guid, "1.1.3")
+    assert manager.imported_dependency_plan(pack.id).missing == ["custom.helper"]
+
+def test_incoming_bundle_conflict_does_not_suggest_an_uninstalled_row(manager, tmp_path):
+    pack = manager.packs.create("Incoming")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "crew", "2.0.0", extra=(("api", "Friendly API", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("crew", 1),))
+    for guid in ("api", "consumer"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    assert any("proposed" in line.lower() and "crew" in line for line in plan.problems)
+    assert not manager.packs.get(pack.id).find_mod("crew")

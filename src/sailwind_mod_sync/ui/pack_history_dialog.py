@@ -39,7 +39,7 @@ class PackHistoryDialog(QDialog):
         self._single_mod = bool(mod_name)
         self._entries = list(entries)
         self.setWindowTitle(
-            f"{mod_name} — History ({pack_name})" if self._single_mod else f"{pack_name} — History"
+            f"{mod_name} — History ({pack_name})" if self._single_mod else f"{pack_name} — Pack Event History"
         )
         self.resize(700, 460) if self._single_mod else self.resize(860, 500)
 

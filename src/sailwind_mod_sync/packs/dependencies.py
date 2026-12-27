@@ -28,7 +28,6 @@ RULES: tuple[Rule, ...] = (
     Rule("com.johng.goodtiming", MOD_SAVE_BACKUPS),  # calls ModSave.Save/Load directly
     Rule("com.johng.physicstuning", MOD_SAVE_BACKUPS),  # calls ModSave.Save/Load directly
     Rule("com.zorkinian.virtualcrew", MOD_SAVE_BACKUPS),  # saves crew data through ModSave
-    Rule("com.nandbrew.sailwinddifficulty", "com.app24.sailwindmoddinghelper"),  # uses its extension methods
     Rule("com.TheOriginOfAllEvil.S_Topsail1", "com.nandbrew.shipyardexpansion"),  # The Gaff Pack adds SailScaler
     Rule("com.sailwind.removefirstofficerrequirement", "com.zorkinian.virtualcrew"),  # does nothing without it
     Rule("oldchroniandinghy", "pr0skynesis.dinghies"),  # quits without the Dinghies types
