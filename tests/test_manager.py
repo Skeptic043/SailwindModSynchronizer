@@ -2617,6 +2617,12 @@ def test_catalog_alias_is_the_parent_plugin(manager, tmp_path):
         manager.add_library_mod_to_pack(pack.id, "old", version)
         inventory = manager.plugin_inventory(manager.packs.get(pack.id))
         assert "new" in inventory.providers()
+        if not extra:
+            _dependency_dll(manager, tmp_path, "new", "1.0.0", declared="1.0.0")
+            manager.add_library_mod_to_pack(pack.id, "new", "1.0.0")
+            plan = manager.imported_dependency_plan(pack.id)
+            assert not plan.disable and plan.problems
+            assert "standalone" not in " ".join(plan.problems)
         assert [p.guid for p in inventory.children().get("old", [])] == (["helper"] if extra else [])
         assert manager.local_mod_details("old", version).included_plugins == (["Helper 2.0.0"] if extra else [])
 
@@ -2653,3 +2659,158 @@ def test_bundle_collapse_and_details(window, tmp_path, monkeypatch):
     expander.click()
     assert expander.isChecked()
     details.close()
+
+
+def test_identical_bundled_copy_review(manager, tmp_path):
+    from plugin_metadata_fixture import managed_dll
+
+    pack = manager.packs.create("Identical")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    manager.add_library_mod_to_pack(pack.id, "api", "1.0.0")
+    archive = _zip_with(tmp_path / "crew.zip", {
+        "crew/crew.dll": managed_dll((("crew", "Crew", "1.0.0"),)),
+        "crew/api.dll": managed_dll((("api", "api", "1.0.0"),)),
+    })
+    manager.library.ingest_mod_zip("crew", "1.0.0", archive, version_raw="1.0.0", repo="", source_url=archive.name)
+    plan = manager.dependency_plan(pack.id, "crew", "1.0.0")
+    assert list(plan.disable) == ["api"] and not plan.problems
+    manager.review_dependencies(pack.id, plan, lambda _: False)
+    assert manager.packs.get(pack.id).find_mod("api").enabled
+    manager.add_library_mod_to_pack(pack.id, "crew", "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    live = manager.packs.plugins_dir(pack.id) / "crew" / "api.dll"
+    data = live.read_bytes()
+    live.write_bytes(data + b"changed after review")
+    with pytest.raises(ValueError, match="changed since review"):
+        manager.review_dependencies(pack.id, plan, lambda _: True)
+    assert manager.packs.get(pack.id).find_mod("api").enabled
+    live.write_bytes(data)
+    manager.review_dependencies(pack.id, plan, lambda _: True)
+    assert not manager.packs.get(pack.id).find_mod("api").enabled
+    assert not manager.imported_dependency_plan(pack.id)
+
+
+@pytest.mark.parametrize("operation", ["remove", "disable", "update"])
+def test_bundle_replacement(manager, tmp_path, operation, monkeypatch):
+    pack = manager.packs.create("Replace")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "API", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "crew", "2.0.0")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", 1), ("optional", 2)))
+    for guid in ("crew", "consumer"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    if operation == "update":
+        plan = manager.dependency_plan(pack.id, "crew", "2.0.0")
+        assert plan.cached == {"api": "1.0.0"} and not plan.problems
+        manager.add_library_mod_to_pack(pack.id, "crew", "2.0.0", resolve_dependencies=lambda _: True)
+        assert not manager.imported_dependency_plan(pack.id)
+        return
+    plan = manager.departure_plan(pack.id, "crew")
+    assert plan.cached == {"api": "1.0.0"}
+    manifest = manager.packs.manifest_path(pack.id)
+    original = manifest.read_bytes()
+    if operation == "remove":
+        change = manager._change_pack_mod
+
+        def fail(*args, **kwargs):
+            change(*args, **kwargs)
+            if kwargs.get("remove"):
+                raise OSError("failed removal")
+
+        with monkeypatch.context() as m:
+            m.setattr(manager, "_change_pack_mod", fail)
+            with pytest.raises(OSError, match="failed removal"):
+                manager.change_bundle(pack.id, plan, operation, lambda _: True)
+        assert manifest.read_bytes() == original
+        assert (manager.packs.plugins_dir(pack.id) / "crew" / "crew.dll").exists()
+        assert not (manager.packs.plugins_dir(pack.id) / "api").exists()
+    manager.change_bundle(pack.id, plan, operation, lambda _: True)
+    updated = manager.packs.get(pack.id)
+    crew = updated.find_mod("crew")
+    assert (crew is None) if operation == "remove" else not crew.enabled
+    assert updated.find_mod("api").enabled and updated.find_mod("consumer").enabled
+    assert not manager.imported_dependency_plan(pack.id)
+
+
+def test_bundle_reimport_rechecks_consumer(manager, tmp_path):
+    from plugin_metadata_fixture import managed_dll
+
+    pack = manager.packs.create("Reimport")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "API", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", 1),))
+    for guid in ("crew", "consumer"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    snapshot = manager.plugin_inventory(manager.packs.get(pack.id))
+    dll = tmp_path / "crew.dll"
+    dll.write_bytes(managed_dll((("crew", "Crew", "1.0.0"),)))
+    manager.import_local_mod(dll, pack.id)
+    assert manager.affected_consumers(snapshot, {"crew"}) == ["consumer"]
+
+
+@pytest.mark.parametrize("answer", [None, True])
+def test_bundle_disable_prompt(window, tmp_path, monkeypatch, pump_until, answer):
+    app, win = window
+    manager = win.manager
+    pid = win.current_pack_id()
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "API", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", 1),))
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    for guid in ("crew", "consumer", "api"):
+        manager.add_library_mod_to_pack(pid, guid, "1.0.0")
+    manager.set_mod_enabled(pid, "api", False)
+    win._reload_views()
+    seen = []
+    monkeypatch.setattr(win, "_ask_dependencies", lambda plan, title: seen.append(plan.enable) or answer)
+    monkeypatch.setattr(win, "_ask_dependents", lambda *args: seen.append("unexpected"))
+    win._toggle_mod("crew", False)
+    assert pump_until(app, lambda: not win._busy, timeout=10)
+    assert seen == [["api"]]
+    pack = manager.packs.get(pid)
+    assert pack.find_mod("consumer").enabled
+    assert pack.find_mod("api").enabled == bool(answer)
+    assert pack.find_mod("crew").enabled != bool(answer)
+
+
+def test_enable_all_disabling_standalone_duplicate_succeeds(window, tmp_path, monkeypatch, pump_until):
+    from PySide6.QtWidgets import QMessageBox
+
+    app, win = window
+    manager = win.manager
+    pid = win.current_pack_id()
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "API", "2.0.0"),))
+    for guid in ("api", "crew"):
+        manager.add_library_mod_to_pack(pid, guid, "1.0.0")
+        manager.set_mod_enabled(pid, guid, False)
+    win._reload_views()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: warnings.append(box.text()) or QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(win, "_ask_dependencies", lambda plan, title, imported=False: True)
+    win._set_all_mods_enabled(True)
+    assert pump_until(app, lambda: not win._busy, timeout=10)
+    assert not warnings
+    pack = manager.packs.get(pid)
+    assert pack.find_mod("crew").enabled
+    assert not pack.find_mod("api").enabled
+
+
+def test_bulk_finished_handles_cancelled_result(window):
+    _app, win = window
+    win._busy = True
+    win._bulk_pack_id = win.current_pack_id()
+    win._bulk_guid = None
+    win._bulk_finished(None)
+    assert not win._busy
+
+
+def test_bundle_version_choice(manager, tmp_path):
+    pack = manager.packs.create("Newer")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "API", "2.0.0"),))
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", "3.0.0"),))
+    for guid in ("crew", "api"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    assert "api" in manager.imported_dependency_plan(pack.id).disable
+    manager.add_library_mod_to_pack(pack.id, "consumer", "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    assert not plan.disable and plan.problems

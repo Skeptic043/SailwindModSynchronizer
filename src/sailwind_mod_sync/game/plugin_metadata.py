@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import struct
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -29,6 +29,7 @@ class PluginMetadata:
     version: str
     dependencies: tuple[PluginDependency, ...] = ()
     incompatibilities: tuple[str, ...] = ()
+    dll: Path | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,8 @@ def folder_plugins(folder: Path) -> list[PluginMetadata]:
     """Return the plugins every DLL under ``folder`` declares."""
     if not folder.is_dir():
         return []
-    return [plugin for dll in sorted(folder.rglob("*.dll")) for plugin in read_plugin_metadata(dll).plugins]
+    return [replace(plugin, dll=dll) for dll in sorted(folder.rglob("*.dll"))
+            for plugin in read_plugin_metadata(dll).plugins]
 
 
 def outside_dependencies(plugins: list[PluginMetadata]) -> list[PluginDependency]:

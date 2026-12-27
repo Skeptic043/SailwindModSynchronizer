@@ -79,6 +79,7 @@ from sailwind_mod_sync.library.special_mods import (
     coop_dll_search_path,
     is_coop_guid,
     known_repo_for,
+    tied_guids,
     tied_pack_guids,
     unlisted_mod_name,
 )
@@ -105,7 +106,7 @@ from sailwind_mod_sync.packs.dependencies import (
     rule_requirements,
 )
 from sailwind_mod_sync.packs.plugins import PluginInventory, bundled
-from sailwind_mod_sync.packs.resolution import Resolution, satisfies
+from sailwind_mod_sync.packs.resolution import Resolution, lost_requirements, satisfies
 from sailwind_mod_sync.packs.history import (
     PackHistoryEntry,
     load_pack_history,
@@ -120,6 +121,7 @@ from sailwind_mod_sync.packs.instance import (
 )
 from sailwind_mod_sync.packs.modpack import BulkRollbackError, PackStore
 from sailwind_mod_sync.packs.plugin_files import (
+    drop_record,
     ConflictResolver,
     FilePlan,
     ask_conflicts,
@@ -1140,11 +1142,45 @@ class Manager:
                     plan.problems.append(f"{guid} has no readable plugin declarations")
         return plan
 
+    def affected_consumers(self, before: PluginInventory, changed: set[str]) -> list[str]:
+        """Local imports may replace a cached DLL without changing its version or library key."""
+        after = self.plugin_inventory(self.packs.get(before.pack.id))
+        old = {p.guid: before.plugins[p.guid] for p in before.pack.mods if p.enabled}
+        new = {p.guid: after.plugins[p.guid] for p in after.pack.mods if p.enabled}
+        return list(dict.fromkeys(r.owner for r in lost_requirements(old, new, changed)))
+
+    def departure_plan(self, pack_id: str, guid: str) -> DependencyPlan:
+        resolution = Resolution(self, pack_id, {}, departing=guid)
+        if tied_guids(guid) or not any(p.guid.casefold() != guid.casefold()
+                                      for p in resolution.installed.get(guid, [])):
+            return DependencyPlan(guid)
+        return resolution.solve(guid)
+
+    def change_bundle(self, pack_id: str, plan: DependencyPlan, operation: str, ask: DependencyResolver,
+                      **options) -> bool:
+        guid = plan.departing
+        if not guid or tied_guids(guid) or operation not in ("remove", "disable"):
+            raise ValueError("Invalid bundle change")
+        with self.packs.changes(pack_id):
+            before = self.plugin_inventory(self.packs.get(pack_id))
+            if not self.review_dependencies(pack_id, plan, ask, **options):
+                return False
+            if operation == "remove":
+                pin = self.packs.get(pack_id).find_mod(guid)
+                extracted = self.library.mod_extracted(guid, self.library.pinned_key(pin))
+                self._change_pack_mod(pack_id, replace(pin, enabled=False), extracted, install=False, remove=True)
+            else:
+                self._set_bulk_mod_enabled(pack_id, guid, False)
+            affected = self.affected_consumers(before, {guid})
+            if affected:
+                raise ValueError("Replacement did not satisfy " + ", ".join(affected))
+        return True
+
     def review_dependencies(
         self, pack_id: str, plan: DependencyPlan, ask: DependencyResolver, *,
         progress: ProgressFn | None = None, resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
-    ) -> None:
+    ) -> bool:
         """Only cache approved downloads. Review the resulting graph before any pack writes."""
         fetched = set()
         while plan:
@@ -1152,12 +1188,12 @@ class Manager:
             if answer is None:
                 raise ChangeCancelled("Cancelled dependency changes")
             if not answer:
-                return
+                return False
             if not plan.fetch:
                 self.apply_dependency_plan(pack_id, plan, progress=progress, reviewed=True,
                                            resolve_conflicts=resolve_conflicts,
                                            resolve_unowned_folders=resolve_unowned_folders)
-                return
+                return True
             for guid, release in plan.fetch.items():
                 if (guid, release) in fetched:
                     raise ValueError(f"{guid} could not be verified. No dependency changes applied.")
@@ -1167,7 +1203,8 @@ class Manager:
                 if not satisfies(self._artifact_plugins(guid, key), plan.reasons[guid]):
                     raise ValueError(f"{guid} {release.raw} does not declare the required plugin and version. "
                                      "No dependency changes applied.")
-            plan = Resolution(self, pack_id, plan.roots).solve(plan.mod)
+            plan = Resolution(self, pack_id, plan.roots, plan.departing).solve(plan.mod)
+        return False
 
     def apply_dependency_plan(
         self, pack_id: str, plan: DependencyPlan, *, add: bool = True, reviewed: bool = False,
@@ -1176,8 +1213,12 @@ class Manager:
     ) -> None:
         if not add:
             return
-        if plan.problems or plan.fetch:
+        if plan.problems or plan.fetch or (plan.departing and plan.missing):
             raise ValueError("Resolve conflicts and verify downloads before applying this plan.")
+        if plan.disable or plan.departing:
+            current = Resolution(self, pack_id, plan.roots, plan.departing).solve(plan.mod)
+            if current != plan:
+                raise ValueError("Plugin copies changed since review. Check dependencies again.")
         pack = self.packs.get(pack_id)
         for guid in plan.update:
             pin = pack.find_mod(guid)
@@ -1191,6 +1232,8 @@ class Manager:
             if not satisfies(self._artifact_plugins(guid, key), plan.reasons[guid]):
                 raise ValueError(f"{guid} changed since review. Check dependencies again.")
         with self.packs.changes(pack_id):
+            for guid in plan.disable:
+                self._set_bulk_mod_enabled(pack_id, guid, False)
             for guid in dict.fromkeys([*reversed(plan.visited), *plan.enable]):
                 reason = ", ".join(dict.fromkeys(self.mod_display_name(r.owner) for r in plan.reasons.get(guid, [])))
                 if guid in plan.cached:
@@ -1787,7 +1830,8 @@ class Manager:
     @contextmanager
     def _stage_mod_change(
         self, pack_id: str, pinned: PinnedMod, extracted: Path, *,
-        group_id: str, step: int, install: bool, require_artifact: bool = False, required_by: str = "", cache_target: Path | None = None,
+        group_id: str, step: int, install: bool, remove: bool = False,
+        require_artifact: bool = False, required_by: str = "", cache_target: Path | None = None,
         resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
     ):
@@ -1885,6 +1929,8 @@ class Manager:
             # Kept files can also remain in a folder the new package dropped, or of a disabled mod.
             # The pin keeps owning such a folder, so a later version or removal can still replace it.
             kept_only = sorted(item.name for item in staged.iterdir() if item.name not in folders)
+            if remove and kept_only:
+                raise ValueError("This mod has files to preserve. Disable it instead or move those files first.")
             folders = [*folders, *kept_only]
             if folders:
                 plugins.mkdir(parents=True, exist_ok=True)
@@ -1903,7 +1949,9 @@ class Manager:
                 pinned.updated_at = previous.updated_at
                 if previous.version != pinned.version:
                     pinned.updated_at = datetime.now(timezone.utc).isoformat()
-            pack.mods = [mod for mod in pack.mods if mod.guid != pinned.guid] + [pinned]
+            pack.mods = [mod for mod in pack.mods if mod.guid != pinned.guid]
+            if not remove:
+                pack.mods.append(pinned)
             pack.mods.sort(key=lambda mod: mod.guid.lower())
             planned_manifest = (json.dumps(pack.to_dict(), indent=2) + "\n").encode("utf-8")
             manifest.write_bytes(planned_manifest)
@@ -1982,7 +2030,16 @@ class Manager:
                     if install:
                         save_records(pack_dir, [(files, self.library.pinned_key(pinned))],
                                      asked=resolve_conflicts is not None)
-                    self._record_pin_change_history(pack_id, previous, pinned, required_by)
+                    if remove:
+                        record_pack_history_batch(pack_dir, [PackHistoryEntry(
+                            timestamp=utc_timestamp(), action="removed", guid=pinned.guid,
+                            mod_name=self.mod_display_name(pinned.guid, plugin_folders=previous.plugin_folders,
+                                                           repo=previous.repo),
+                            from_version=previous.version_raw or previous.version,
+                        )])
+                        drop_record(pack_dir, pinned.guid)
+                    else:
+                        self._record_pin_change_history(pack_id, previous, pinned, required_by)
 
                 yield marker, record
                 committed = True

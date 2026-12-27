@@ -9,7 +9,8 @@ from sailwind_mod_sync.packs.dependencies import DependencyPlan
 
 
 def dependency_lines(plan: DependencyPlan, display_name: Callable[[str], str]) -> list[str]:
-    lines = []
+    lines = [f"Disable standalone {p.name} {p.standalone_version}. "
+             f"{display_name(p.owner)} includes {p.name} {p.bundled_version}." for p in plan.disable.values()]
     for guid in dict.fromkeys(plan.download + plan.update + plan.enable + plan.missing):
         if guid in plan.missing:
             action = "Missing"
@@ -89,7 +90,9 @@ def ask_dependencies(
 
     After an import there is nothing to cancel, so the choice is only Add or Skip.
     """
-    actionable = bool(plan.download or plan.update or plan.enable) and not plan.problems
+    actionable = bool(plan.disable or plan.download or plan.update or plan.enable) and not plan.problems
+    if plan.departing and plan.missing:
+        actionable = False
     lines = dependency_lines(plan, display_name)
     box = QMessageBox(QMessageBox.Icon.Question, "Check Dependencies", "", QMessageBox.StandardButton.NoButton, parent)
     box.setTextFormat(Qt.TextFormat.PlainText)
@@ -98,7 +101,21 @@ def ask_dependencies(
         text += "\n… See Details for the full list."
         box.setDetailedText("\n".join(lines))
     box.setText(text)
-    if plan.problems:
+    single = (len(plan.disable) == 1 and not plan.departing and not plan.problems and not plan.missing
+              and not (plan.download or plan.update or plan.enable or plan.fetch))
+    if single:
+        plugin = next(iter(plan.disable.values()))
+        version = plugin.standalone_version
+        owner = display_name(plugin.owner)
+        if plugin.standalone_hash == plugin.bundled_hash:
+            message = f"Standalone and bundled versions of {plugin.name} ({version}) detected."
+            box.setInformativeText(f"{owner} includes an identical copy.")
+        else:
+            message = (f"Standalone {plugin.name} ({version}) and bundled {plugin.name} "
+                       f"({plugin.bundled_version}) detected.")
+            box.setInformativeText(f"{owner} includes the newer version.")
+        box.setText(message + "\n\nDisable standalone?")
+    elif plan.problems:
         box.setInformativeText("After making changes, run Tools → Check Dependencies again.")
     elif plan.fetch:
         box.setInformativeText("Download to the library for inspection? Review again before changing the pack.")
@@ -109,8 +126,17 @@ def ask_dependencies(
         box.exec()
         return False
     label = "Download and inspect" if plan.fetch else "Apply changes"
+    if single:
+        label = f"Disable {plugin.name}".replace("&", "&&")
+    elif len(plan.disable) > 1 and not (plan.download or plan.update or plan.enable):
+        label = "Disable standalone copies"
     add = box.addButton(label, QMessageBox.ButtonRole.AcceptRole) if actionable else None
-    skip = box.addButton("Keep as is" if imported else "Continue without changes", QMessageBox.ButtonRole.NoRole)
+    skip_label = "Keep as is" if imported else "Continue without changes"
+    if plan.departing:
+        skip_label = "Review dependents"
+    elif single:
+        skip_label = "Keep both"
+    skip = box.addButton(skip_label, QMessageBox.ButtonRole.NoRole)
     cancel = None if imported else box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
     if add and plan.deferred and not plan.fetch:
         consent = QCheckBox("Allow the listed paused or skipped updates this time", box)
@@ -122,6 +148,6 @@ def ask_dependencies(
     box.exec()
     if add and box.clickedButton() is add:
         return True
-    if imported or box.clickedButton() is skip:
+    if cancel is None or box.clickedButton() is skip:
         return False
     return None

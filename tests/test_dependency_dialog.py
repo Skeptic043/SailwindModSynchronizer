@@ -90,3 +90,33 @@ def test_enable_question(monkeypatch, button: str, expected: bool) -> None:
     monkeypatch.setattr(QMessageBox, "exec", exec_)
     assert ask_enable_required("Better Ports", ["Custom Island API"]) is expected
     assert shown == ["Better Ports requires Custom Island API. Do you wish to enable Custom Island API too?"]
+
+
+@pytest.mark.parametrize("imported, label, expected", [
+    (True, "Disable Black Box", True),
+    (True, "Keep both", False),
+    (False, "Disable Black Box", True),
+    (False, "Keep both", False),
+    (False, "Cancel", None),
+])
+def test_duplicate_question(monkeypatch, imported, label, expected):
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from sailwind_mod_sync.packs.dependencies import DuplicatePlugin
+    from sailwind_mod_sync.ui.dependency_dialog import ask_dependencies
+
+    QApplication.instance() or QApplication([])
+    plan = DependencyPlan("Cloggin", disable={"api": DuplicatePlugin(
+        "Black Box", "crew", "0.1.0", "0.1.0", "hash", "hash")})
+
+    def answer(box):
+        assert "Cloggin" not in box.text()
+        assert "Standalone and bundled versions of Black Box (0.1.0) detected." in box.text()
+        assert "Disable standalone?" in box.text()
+        assert "Virtual Crew" in box.informativeText()
+        buttons = {button.text(): button for button in box.buttons()}
+        expected_buttons = {"Disable Black Box", "Keep both"} if imported else {"Disable Black Box", "Keep both", "Cancel"}
+        assert set(buttons) == expected_buttons
+        buttons[label].click()
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    assert ask_dependencies(plan, "Cloggin", lambda g: "Virtual Crew", imported=imported) is expected

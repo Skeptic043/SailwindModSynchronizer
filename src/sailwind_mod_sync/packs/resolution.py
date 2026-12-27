@@ -5,13 +5,14 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from sailwind_mod_sync.catalog.mvc import find_entry
-from sailwind_mod_sync.game.plugin_metadata import PluginMetadata
+from sailwind_mod_sync.game.plugin_metadata import PluginMetadata, folder_plugins
+from sailwind_mod_sync.library.hashing import sha256_file
 from sailwind_mod_sync.library.store import source_matches
 from sailwind_mod_sync.library.special_mods import known_repo_for, tied_guids
 from sailwind_mod_sync.models import update_target, version_id, version_key, version_parts
-from sailwind_mod_sync.packs.plugins import providers_for
+from sailwind_mod_sync.packs.plugins import bundled, providers_for
 from sailwind_mod_sync.packs.dependencies import (
-    DependencyPlan, Provider, Release, Requirement, plan_dependencies, rule_requirements,
+    DependencyPlan, DuplicatePlugin, Provider, Release, Requirement, plan_dependencies, rule_requirements,
 )
 
 if TYPE_CHECKING:
@@ -31,8 +32,18 @@ def satisfies(plugins: list[PluginMetadata], reasons: list[Requirement]) -> bool
                    for p in plugins) for r in reasons)
 
 
+def lost_requirements(installed, projected, changed: set[str]) -> list[Requirement]:
+    """Only revisit consumers whose previously satisfied requirements lose a provider."""
+    old = [p for g in changed for p in installed.get(g, [])]
+    if not old:
+        return []
+    new = [p for items in projected.values() for p in items]
+    return [r for g, items in installed.items() if g not in changed
+            for r in requirements(g, items) if satisfies(old, [r]) and not satisfies(new, [r])]
+
+
 class Resolution:
-    def __init__(self, manager: Manager, pack_id: str, roots: dict[str, str]):
+    def __init__(self, manager: Manager, pack_id: str, roots: dict[str, str], departing: str = ""):
         self.manager = manager
         self.library = manager.library
         self.pack = manager.packs.get(pack_id)
@@ -41,6 +52,9 @@ class Resolution:
         inventory = manager.plugin_inventory(self.pack)
         self.plugins = inventory.plugins.copy()
         self.installed = {g: items for g, items in self.plugins.items() if self.pins[g].enabled}
+        self.departing = departing
+        if departing:
+            self.plugins.pop(departing, None)
         for guid, key in roots.items():
             if key:
                 self.plugins[guid] = manager._artifact_plugins(guid, key)
@@ -57,7 +71,7 @@ class Resolution:
         if self._folders is None:
             path = self.library.paths.library_mods
             self._folders = {d.name: [v.name for v in d.iterdir() if v.is_dir()]
-                             for d in path.iterdir() if d.is_dir()} if path.exists() else {}
+                             for d in path.iterdir() if d.is_dir() and d.name != self.departing} if path.exists() else {}
         direct = {g for g in self._folders if g.casefold() == wanted.casefold()}
         if direct:
             return direct
@@ -66,11 +80,11 @@ class Resolution:
                 for key in keys:
                     for plugin in self.manager._artifact_plugins(guid, key):
                         self._aliases[plugin.guid.casefold()].add(guid)
-        return self._aliases[wanted.casefold()]
+        return self._aliases[wanted.casefold()] - self.proposed
 
     def catalog(self, guid: str) -> str | None:
         target = self.manager._catalog_guid(guid)
-        if target:
+        if target and target != self.departing:
             return target
         choices = self.library_packages(guid)
         return next(iter(choices)) if len(choices) == 1 else None
@@ -122,7 +136,68 @@ class Resolution:
         plan.fetch[guid] = Release(repo, raw or "", size)
         return None
 
-    def _duplicate(self, key: str, copies: list[Provider]) -> str:
+    def _verified_digest(self, guid: str, declaration: PluginMetadata) -> str:
+        if not declaration.dll:
+            return ""
+        digest = sha256_file(declaration.dll)
+        if guid in self.installed and guid not in self.proposed and guid not in self.selected:
+            root = self.manager.packs.plugins_dir(self.pack.id)
+            live = [p for name in self.pins[guid].plugin_folders for p in folder_plugins(root / name)]
+            if sorted(p.guid.casefold() for p in live) != sorted(p.guid.casefold() for p in self.plugins[guid]):
+                return ""
+            matches = [p for p in live if p == declaration]
+            if len(matches) != 1 or sha256_file(matches[0].dll) != digest:
+                return ""
+        return digest
+
+    def _standalone(self, key: str, copies: list[Provider]) -> Provider | None:
+        """A single declaration under an alias is not a bundle."""
+        if len(copies) != 2:
+            return None
+        for single, owner in (copies, copies[::-1]):
+            guid = single.pin_guid
+            if len(self.plugins[guid]) != 1:
+                continue
+            pin = self.pins.get(guid)
+            entry = find_entry(self.manager.catalog, guid, pin.repo if pin else "")
+            if guid.casefold() != key and not (entry and any(g.casefold() == key for g in entry.guids)):
+                continue
+            parent = owner.pin_guid
+            pin = self.pins.get(parent)
+            entry = find_entry(self.manager.catalog, parent, pin.repo if pin else "")
+            children = bundled(parent, self.plugins[parent], entry)
+            if any(p.guid.casefold() == key for p in children):
+                return single
+        return None
+
+    def _offer_standalone(self, key, copies, active, single, plan) -> bool:
+        if not single:
+            return False
+        guid = single.pin_guid
+        other = next(p for p in copies if p is not single)
+        owner = other.pin_guid
+        if (guid not in self.installed or guid in self.proposed or guid in self.selected
+                or tied_guids(guid) or owner not in active
+                or not version_parts(single.version) or not version_parts(other.version)):
+            return False
+        plugin = next(p for p in self.plugins[owner] if p.guid.casefold() == key)
+        needs = [r for g in active if g != guid for r in requirements(g, self.plugins[g])
+                 if r.guid.casefold() == key]
+        if not satisfies([plugin], needs) or version_key(other.version) < version_key(single.version):
+            return False
+        try:
+            first = self._verified_digest(guid, self.plugins[guid][0])
+            second = self._verified_digest(owner, plugin)
+        except OSError:
+            return False
+        if not first or not second:
+            return False
+        if version_key(other.version) == version_key(single.version) and first != second:
+            return False
+        plan.disable[guid] = DuplicatePlugin(plugin.name or guid, owner, single.version, other.version, first, second)
+        return True
+
+    def _duplicate(self, key: str, copies: list[Provider], single: Provider | None) -> str:
         """Explain which pack rows supply the plugin and how to keep just one copy."""
         packages = list(dict.fromkeys(p.pin_guid for p in copies))
         proposed = self.proposed | self.selected.keys()
@@ -142,7 +217,7 @@ class Resolution:
             rows.append(f"• {label} supplies {versions} ({state})")
         plugin = next((p.name for g in packages for p in self.plugins[g] if p.guid.casefold() == key), "")
         title = f"{plugin} ({key})" if plugin else key
-        standalone = next((g for g in packages if g.casefold() == key and len(self.plugins[g]) == 1), None)
+        standalone = single.pin_guid if single else None
         if len(packages) == 1:
             advice = (f"The same package includes multiple copies. Choose a different release of {names[packages[0]]} "
                       "that includes only one copy.")
@@ -154,7 +229,8 @@ class Resolution:
                       "leave the second one off or use a version without the bundled plugin.")
         elif standalone and len(copies) == 2 and len({p.version for p in copies}) == 1 and copies[0].version:
             bundle = next(g for g in packages if g != standalone)
-            advice = (f"{names[bundle]} already includes this version. On the Pack tab, uncheck the "
+            advice = (f"{names[bundle]} reports the same version, but the files may differ. To keep its copy, "
+                      "on the Pack tab uncheck the "
                       f"standalone {names[standalone]} and keep {names[bundle]} enabled.")
         else:
             advice = ("On the Pack tab, uncheck all but one of these mods. If you need both mods, "
@@ -164,6 +240,7 @@ class Resolution:
     def solve(self, name: str) -> DependencyPlan:
         # Rebuild the graph when a cached replacement changes the plugins or edges it supplies.
         states = set()
+        original = self.plugins.copy()
         while True:
             state = tuple(sorted(self.selected.items()))
             if state in states:
@@ -182,9 +259,22 @@ class Resolution:
                     duplicates[key] = active
                 unique[key] = active[0]
             roots = [r for g in self.roots for r in requirements(g, self.plugins[g])]
-            plan = plan_dependencies(name, roots, unique,
+            changed_pins = (self.proposed | set(self.selected) | {self.departing}) & self.installed.keys()
+            lost = lost_requirements(self.installed, {g: self.plugins[g] for g in enabled if g in self.plugins
+                                                       and g not in self.selected}, changed_pins)
+            plan = plan_dependencies(name, roots + lost, unique,
                                      lambda g: requirements(g, self.plugins.get(g, [])), self.catalog)
             plan.roots = self.roots
+            plan.departing = self.departing
+            obsolete = self.selected.keys() - set(plan.visited) - self.roots.keys()
+            if obsolete:
+                for guid in obsolete:
+                    self.selected.pop(guid)
+                    if guid in original:
+                        self.plugins[guid] = original[guid]
+                    else:
+                        self.plugins.pop(guid)
+                continue
             changed = False
             for guid in dict.fromkeys(plan.download + plan.update):
                 key = self.candidate(guid, plan)
@@ -196,11 +286,14 @@ class Resolution:
                 break
 
         touched = set(self.roots) | set(plan.visited)
+        active = (enabled | set(plan.enable)) - {self.departing}
         for key, items in providers.items():
             projected = [p for p in items if p.enabled or p.pin_guid in plan.enable]
             conflicts = duplicates.get(key, projected)
             if len(conflicts) > 1 and any(item.pin_guid in touched for item in conflicts):
-                plan.problems.append(self._duplicate(key, conflicts))
+                single = self._standalone(key, conflicts)
+                if not self._offer_standalone(key, conflicts, active, single, plan):
+                    plan.problems.append(self._duplicate(key, conflicts, single))
         for guid in plan.missing:
             choices = self.library_packages(guid)
             if len(choices) > 1:
@@ -221,18 +314,10 @@ class Resolution:
                 plan.versions[guid] = f"{pin.version} → {version}"
                 if not pin.enabled and guid not in plan.enable:
                     plan.enable.append(guid)
-        active = {g for g, p in self.pins.items() if p.enabled} | set(plan.enable) | set(self.roots) | set(plan.cached)
-        # Replacing a package can remove a bundled API used by an unrelated enabled mod.
-        replaced = (self.proposed | set(plan.cached)) & self.installed.keys()
-        if replaced:
-            old = [plugin for g in replaced for plugin in self.installed[g]]
-            new = [plugin for g in active for plugin in self.plugins[g]]
-            for guid, plugins in self.installed.items():
-                if guid in replaced:
-                    continue
-                for reason in requirements(guid, plugins):
-                    if satisfies(old, [reason]) and not satisfies(new, [reason]):
-                        plan.problems.append(f"Changing this version would leave {guid} without {reason.guid}")
+        active.difference_update(plan.disable)
+        for reason in lost:
+            if reason.guid in plan.missing:
+                plan.problems.append(f"Changing this package would leave {reason.owner} without {reason.guid}")
         for guid in active:
             for plugin in self.plugins[guid]:
                 for other in plugin.incompatibilities:

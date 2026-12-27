@@ -59,6 +59,16 @@ class Release:
     size: int = 0
 
 
+@dataclass(frozen=True)
+class DuplicatePlugin:
+    name: str
+    owner: str
+    standalone_version: str
+    bundled_version: str
+    standalone_hash: str
+    bundled_hash: str
+
+
 @dataclass
 class DependencyPlan:
     """What adding ``mod`` needs: catalog mods to download, pinned mods to enable or update, and missing mods."""
@@ -69,6 +79,8 @@ class DependencyPlan:
     update: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
 
+    disable: dict[str, DuplicatePlugin] = field(default_factory=dict)
+    departing: str = ""
     roots: dict[str, str] = field(default_factory=dict)
     reasons: dict[str, list[Requirement]] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
@@ -79,7 +91,7 @@ class DependencyPlan:
     visited: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.download or self.enable or self.update or self.missing or self.problems)
+        return bool(self.disable or self.download or self.enable or self.update or self.missing or self.problems)
 
 
 def rule_requirements(guids: Iterable[str], *, removal: bool = False) -> list[Requirement]:

@@ -1886,7 +1886,7 @@ class MainWindow(QMainWindow):
                 self._progress_timer.start(PROGRESS_DIALOG_DELAY_MS)
 
     @_unless_bulk_running
-    def _remove_mod(self, guid: str) -> None:
+    def _remove_mod(self, guid: str, *, review=True) -> None:
         pack_id = self.current_pack_id()
         if not pack_id:
             return
@@ -1894,6 +1894,8 @@ class MainWindow(QMainWindow):
         tied = {partner.casefold() for partner in tied_guids(guid)}
         dependents = [item for item in self.manager.dependents(pack_id, guid) if item.casefold() not in tied]
         if dependents:
+            if review and self._offer_replacement(pack_id, guid, "remove"):
+                return
             answer = self._ask_dependents(guid, dependents, "Remove")
             if answer is None:
                 return
@@ -1910,7 +1912,7 @@ class MainWindow(QMainWindow):
         self._reload_views()
 
     @_unless_bulk_running
-    def _toggle_mod(self, guid: str, enabled: bool) -> None:
+    def _toggle_mod(self, guid: str, enabled: bool, *, review=True) -> None:
         pack_id = self.current_pack_id()
         if not pack_id:
             return
@@ -1924,6 +1926,8 @@ class MainWindow(QMainWindow):
             if item.casefold() not in tied
         ]
         if dependents:
+            if review and self._offer_replacement(pack_id, guid, "disable"):
+                return
             answer = self._ask_dependents(guid, dependents, "Disable")
             if answer is None:
                 # The checkbox already shows the click; put it back.
@@ -1933,6 +1937,35 @@ class MainWindow(QMainWindow):
                 also = dependents
         self._start_mod_changes(pack_id, False, guid=guid, also=also)
 
+    def _offer_replacement(self, pack_id: str, guid: str, operation: str) -> bool:
+        plan = self.manager.departure_plan(pack_id, guid)
+        if not plan:
+            return False
+        self.pack_view.refresh_enabled(self.manager.packs.get(pack_id))
+        title = f"{operation.title()} {self.manager.mod_display_name(guid)}"
+        if plan.problems or plan.missing:
+            title += " — no verified replacement available"
+        else:
+            title += " and keep dependent mods working?"
+
+        def work(progress):
+            return self.manager.change_bundle(
+                pack_id, plan, operation, lambda p: self._gui_call(self._ask_dependencies, p, title),
+                progress=progress, resolve_conflicts=self._resolve_file_conflicts,
+                resolve_unowned_folders=self._resolve_unowned_folders,
+            )
+
+        def finished(changed):
+            if changed is not False or pack_id != self.current_pack_id():
+                self._reload_views()
+            elif operation == "remove":
+                self._remove_mod(guid, review=False)
+            else:
+                self._toggle_mod(guid, False, review=False)
+
+        self._run(work, finished, title)
+        return True
+
     def _enable_mod(self, pack_id: str, guid: str) -> None:
         """Turn ``guid`` on, asking whether to turn on what it needs too and to add what is missing."""
         pin = self.manager.packs.get(pack_id).find_mod(guid)
@@ -1940,14 +1973,14 @@ class MainWindow(QMainWindow):
         tied = {partner.casefold() for partner in tied_guids(guid)}
         also = [g for g in plan.enable if g.casefold() not in tied]
         name = self.manager.mod_display_name
-        if not (also or plan.download or plan.update or plan.problems or plan.missing):
+        if not (also or plan.disable or plan.download or plan.update or plan.problems or plan.missing):
             self._start_mod_changes(pack_id, True, guid=guid)
             return
 
         def work(progress):
             with self.manager.packs.changes(pack_id):
                 def ask(review):
-                    if review.enable and not (review.download or review.update or review.problems or review.missing):
+                    if review.enable and not (review.disable or review.download or review.update or review.problems or review.missing):
                         return self._gui_call(ask_enable_required, name(guid), [name(g) for g in also], self)
                     return self._resolve_dependencies(review)
 
@@ -2373,6 +2406,7 @@ class MainWindow(QMainWindow):
 
     def _import_files(self, pack_id: str, files: list[Path]) -> None:
         def work(progress):
+            snapshot = self.manager.plugin_inventory(self.manager.packs.get(pack_id))
             imported = []
             for path in files:
                 imported.append(self.manager.import_local_mod(
@@ -2380,10 +2414,10 @@ class MainWindow(QMainWindow):
                     resolve_unowned_folders=self._resolve_unowned_folders,
                     resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
                 ))
-            return imported
+            return imported, self.manager.affected_consumers(snapshot, {p.guid for p in imported})
 
         before = self._pinned_versions(pack_id)
-        self._run(work, lambda imported: self._local_mods_imported(imported, before), f"Importing {files[0].name}…")
+        self._run(work, lambda result: self._local_mods_imported(result[0], before, result[1]), f"Importing {files[0].name}…")
 
     @_unless_bulk_running
     def _import_missing_mod(self, guid: str) -> None:
@@ -2402,19 +2436,21 @@ class MainWindow(QMainWindow):
         file_path = Path(path)
 
         def work(progress):
-            return [self.manager.import_local_mod(
+            snapshot = self.manager.plugin_inventory(self.manager.packs.get(pack_id))
+            imported = self.manager.import_local_mod(
                 file_path, pack_id, progress=progress, guid=guid, resolve_conflicts=self._resolve_file_conflicts,
                 resolve_unowned_folders=self._resolve_unowned_folders,
-            )]
+            )
+            return [imported], self.manager.affected_consumers(snapshot, {imported.guid})
 
         before = self._pinned_versions(pack_id)
-        self._run(work, lambda imported: self._local_mods_imported(imported, before), f"Importing {file_path.name}…")
+        self._run(work, lambda result: self._local_mods_imported(result[0], before, result[1]), f"Importing {file_path.name}…")
 
     def _pinned_versions(self, pack_id: str) -> dict[str, str]:
         pack = self.manager.packs.get(pack_id)
         return {mod.guid: mod.version_raw or mod.version for mod in pack.mods} if pack else {}
 
-    def _local_mods_imported(self, imported, before: dict[str, str] | None = None) -> None:
+    def _local_mods_imported(self, imported, before: dict[str, str] | None = None, affected=()) -> None:
         self._reload_views()
         if not imported:
             return
@@ -2424,7 +2460,7 @@ class MainWindow(QMainWindow):
         pack_id = self.current_pack_id()
         self._offer_catalog_association(list(imported), pack_id=pack_id)
         if pack_id:
-            guids = list(dict.fromkeys(item.guid for item in imported))
+            guids = list(dict.fromkeys([*(item.guid for item in imported), *affected]))
             self._add_imported_dependencies(pack_id, ", ".join(map(self.manager.mod_display_name, guids)), guids)
 
     def _installed_pack_name(self) -> str | None:
@@ -2754,14 +2790,16 @@ class MainWindow(QMainWindow):
                     pack_id, enabled, progress, on_changed=bridge.enabled_changed.emit,
                     resolve_conflicts=self._resolve_file_conflicts,
                 )
+                disabled_by_review: set[str] = set()
                 if enabled and not result[1]:
                     plan = self.manager.imported_dependency_plan(pack_id, [p.guid for p in pack.mods])
-                    self.manager.review_dependencies(
+                    if self.manager.review_dependencies(
                         pack_id, plan, lambda p: self._gui_call(self._ask_dependencies, p, pack.name, True),
                         progress=progress, resolve_conflicts=self._resolve_file_conflicts,
                         resolve_unowned_folders=self._resolve_unowned_folders,
-                    )
-                return result
+                    ):
+                        disabled_by_review = {p.guid for p in self.manager.packs.get(pack_id).mods if not p.enabled}
+                return result[0], result[1], disabled_by_review
         else:
             work = lambda progress: self.manager.set_mods_enabled(
                 pack_id, enabled, guids={guid, *(also or [])}, progress=progress,
@@ -2869,9 +2907,16 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _bulk_finished(self, result) -> None:
-        changed, failures = result
+        if result is None:
+            self._finish_bulk()
+            return
+        changed, failures = result[:2]
+        disabled_by_review = result[2] if len(result) > 2 else set()
         pack = self._finish_bulk()
-        requested = [mod for mod in pack.mods if self._bulk_guid is None or mod.guid == self._bulk_guid]
+        requested = [
+            mod for mod in pack.mods
+            if (self._bulk_guid is None or mod.guid == self._bulk_guid) and mod.guid not in disabled_by_review
+        ]
         success = not failures and bool(requested) and all(mod.enabled == self._bulk_target_enabled for mod in requested)
         summary = f"Changed {changed} mod(s)."
         if success:
