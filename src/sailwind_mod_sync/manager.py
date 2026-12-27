@@ -100,11 +100,11 @@ from sailwind_mod_sync.models import (
 )
 from sailwind_mod_sync.packs.dependencies import (
     DependencyPlan,
-    Provider,
     Requirement,
     dependents_of,
     rule_requirements,
 )
+from sailwind_mod_sync.packs.plugins import PluginInventory, bundled
 from sailwind_mod_sync.packs.resolution import Resolution, satisfies
 from sailwind_mod_sync.packs.history import (
     PackHistoryEntry,
@@ -731,7 +731,8 @@ class Manager:
             if entry.guid == guid and entry.version == version:
                 size = entry.size_bytes
                 break
-        required, optional, incompatible = self._declared_relations(self._artifact_plugins(guid, version))
+        plugins = self._artifact_plugins(guid, version)
+        required, optional, incompatible = self._declared_relations(plugins)
         return ModDetails(
             guid=guid,
             version=version,
@@ -746,6 +747,7 @@ class Manager:
             installed_versions=installed,
             catalog_latest=(catalog.latest_raw if catalog else None),
             pack_pins=pack_pins,
+            included_plugins=[f"{p.name} {p.version}" for p in bundled(guid, plugins, catalog)],
             required_mods=required,
             optional_mods=optional,
             incompatible_mods=incompatible,
@@ -1053,65 +1055,65 @@ class Manager:
             self._plugin_cache[cache_key] = folder_plugins(self.library.mod_extracted(guid, key))
         return self._plugin_cache[cache_key]
 
-    def _requirements(self, guid: str, key: str | None, *, removal: bool = False) -> list[Requirement]:
-        """Return what ``guid`` needs: the hard dependencies its artifact declares, when there is one, and rules.
-
-        With ``removal``, also the mods the rules say it is pointless without.
-        """
-        plugins = self._artifact_plugins(guid, key)
-        declared = [Requirement(dependency.guid, dependency.minimum_version)
-                    for dependency in outside_dependencies(plugins) if dependency.hard]
-        return declared + rule_requirements([guid, *(plugin.guid for plugin in plugins)], removal=removal)
-
     def _downloaded_key(self, pin: PinnedMod) -> str | None:
         """Return the library key of the pin's version, or None while it isn't downloaded."""
         key = self.library.pinned_key(pin)
         return key if self.library.has_mod(pin.guid, key) else None
 
-    def _downloaded_keys(self, pins: Iterable[PinnedMod]) -> dict[str, str | None]:
-        return {pin.guid: self._downloaded_key(pin) for pin in pins}
+    def plugin_inventory(self, pack: ModPack) -> PluginInventory:
+        plugins = {}
+        included = {}
+        for pin in pack.mods:
+            key = self._downloaded_key(pin)
+            declarations = self._artifact_plugins(pin.guid, key)
+            if not key and pin.enabled:
+                declarations = [p for name in pin.plugin_folders
+                                for p in self._installed_plugins(self.packs.plugins_dir(pack.id) / name)]
+            plugins[pin.guid] = declarations
+            if len(declarations) > 1:
+                entry = find_entry(self.catalog, pin.guid, pin.repo)
+                if children := bundled(pin.guid, declarations, entry):
+                    included[pin.guid] = children
+        return PluginInventory(pack, plugins, included)
 
-    def read_pack_plugins(self, pack_id: str) -> None:
-        """Read the plugins of every downloaded mod in the pack ahead of time, so dependency checks find them cached."""
-        pins = self.packs.get(pack_id).mods
-        self._pack_providers(pins, self._downloaded_keys(pins))
+    def plugin_owners(self, pack_id: str) -> dict[str, str]:
+        return self.plugin_inventory(self.packs.get(pack_id)).owners()
+
+    def _installed_plugins(self, folder: Path) -> list[PluginMetadata]:
+        try:
+            cache_key = (str(folder), "", folder.stat().st_mtime_ns)
+        except OSError:
+            return []
+        if cache_key not in self._plugin_cache:
+            self._plugin_cache[cache_key] = folder_plugins(folder)
+        return self._plugin_cache[cache_key]
 
     def dependents(self, pack_id: str, guid: str, *, enabled_only: bool = False) -> list[str]:
         """Return the pins that depend on ``guid``, directly or through other pins, to offer removing or disabling.
 
         With ``enabled_only``, only enabled pins count, since disabling an already disabled mod changes nothing.
         """
-        pins = [pin for pin in self.packs.get(pack_id).mods if pin.enabled or not enabled_only]
-        keys = self._downloaded_keys(pins)
-        providers = self._pack_providers(pins, keys)
-        needs = {
-            pin.guid: [providers[item.guid.casefold()].pin_guid
-                       for item in self._requirements(pin.guid, keys[pin.guid], removal=True)
-                       if item.guid.casefold() in providers]
-            for pin in pins
-        }
+        pack = self.packs.get(pack_id)
+        inventory = self.plugin_inventory(pack)
+        providers = inventory.providers()
+        needs = {}
+        for pin in pack.mods:
+            if enabled_only and not pin.enabled:
+                continue
+            plugins = inventory.plugins[pin.guid]
+            rules = rule_requirements([pin.guid, *(p.guid for p in plugins)], removal=True)
+            required = [Requirement(d.guid, d.minimum_version) for d in outside_dependencies(plugins) if d.hard]
+            needs[pin.guid] = []
+            for req in required + rules:
+                matches = [p for p in providers[req.guid.casefold()]
+                           if not req.minimum_version or version_key(p.version) >= version_key(req.minimum_version)]
+                active = [p for p in matches if p.enabled]
+                owners = {p.pin_guid for p in (active or matches)}
+                if not owners:
+                    owners = {p.guid for p in pack.mods if p.guid.casefold() == req.guid.casefold()}
+                if owners:
+                    needs[pin.guid].append(owners)
         return dependents_of(guid, needs)
-
-    def _pack_providers(self, pins: Iterable[PinnedMod], keys: dict[str, str | None]) -> dict[str, Provider]:
-        """Map each case-folded GUID the pins provide, as their own GUID or a plugin they contain, to its pin.
-
-        ``keys`` maps each pin GUID to its downloaded library key, as ``_downloaded_keys`` returns.
-        """
-        providers: dict[str, Provider] = {}
-        for pin in pins:
-            # A plugin's declared version wins over the release number when all declarations of that GUID agree.
-            provided = {pin.guid.casefold(): pin.version}
-            by_guid: dict[str, set[str]] = {}
-            for plugin in self._artifact_plugins(pin.guid, keys[pin.guid]):
-                by_guid.setdefault(plugin.guid.casefold(), set()).add(plugin.version)
-            for provided_guid, versions in by_guid.items():
-                if len(versions) == 1:
-                    provided[provided_guid] = next(iter(versions))
-                elif provided_guid not in provided:
-                    provided[provided_guid] = ""
-            for provided_guid, version in provided.items():
-                providers[provided_guid] = Provider(pin.guid, pin.enabled, version)
-        return providers
 
     def _catalog_guid(self, guid: str) -> str | None:
         entry = find_entry(self.catalog, guid)
@@ -2635,4 +2637,3 @@ def _guids_from_discovered(discovered, ref) -> list[str]:
         return guids
     host = "github" if getattr(ref, "is_github", True) else "gitlab"
     return [f"{host}.{ref.full_path.replace('/', '.')}"]
-

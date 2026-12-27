@@ -82,10 +82,12 @@ def test_dependents_follow_the_chain() -> None:
     from sailwind_mod_sync.packs.dependencies import dependents_of
 
     needs = {
-        REMOVE_FIRST_OFFICER: [VIRTUAL_CREW],
-        VIRTUAL_CREW: [MOD_SAVE_BACKUPS],
-        "com.johng.goodtiming": [MOD_SAVE_BACKUPS],
+        REMOVE_FIRST_OFFICER: [{VIRTUAL_CREW}],
+        VIRTUAL_CREW: [{MOD_SAVE_BACKUPS}],
+        "com.johng.goodtiming": [{MOD_SAVE_BACKUPS}],
         "com.example.unrelated": [],
     }
     assert dependents_of(MOD_SAVE_BACKUPS, needs) == [VIRTUAL_CREW, "com.johng.goodtiming", REMOVE_FIRST_OFFICER]
     assert dependents_of("com.example.unrelated", needs) == []
+
+    assert dependents_of("a", {"b": [{"a"}], "c": [{"a", "b"}]}) == ["b", "c"]

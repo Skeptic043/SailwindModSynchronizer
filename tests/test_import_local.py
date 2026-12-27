@@ -172,12 +172,11 @@ def test_import_local_ambiguous_package_selects_primary_keeps_companions_and_tra
     assert (plugins_dir / "Bundle" / "extra.txt").is_file()
 
     # Both primary and companion GUIDs are tracked as providers for dependency/conflict checks.
-    pins = manager.packs.get(pack.id).mods
-    providers = manager._pack_providers(pins, manager._downloaded_keys(pins))
+    providers = manager.plugin_inventory(manager.packs.get(pack.id)).providers()
     assert "com.example.beta" in providers
     assert "com.example.alpha" in providers
-    assert providers["com.example.alpha"].pin_guid == "com.example.beta"
-    assert providers["com.example.alpha"].version == "1.0.0"
+    assert providers["com.example.alpha"][0].pin_guid == "com.example.beta"
+    assert providers["com.example.alpha"][0].version == "1.0.0"
     manager.close()
 
 
@@ -202,9 +201,8 @@ def test_import_local_age_of_exploration_conflicting_versions_keeps_archive_vers
     pinned = manager.import_local_mod(archive, pack.id)
     assert pinned.guid == "com.example.aoe"
     assert pinned.version == "0.3.1"
-    pins = manager.packs.get(pack.id).mods
-    providers = manager._pack_providers(pins, manager._downloaded_keys(pins))
-    assert providers["com.example.aoe"].version == "0.3.1"
+    providers = manager.plugin_inventory(manager.packs.get(pack.id)).providers()
+    assert {p.version for p in providers["com.example.aoe"]} == {"0.2.1", "0.3.0"}
     manager.close()
 
 
@@ -258,6 +256,3 @@ def test_import_local_rejects_duplicate_guid_across_archive_units(
     assert not resolver_called
     assert manager.packs.get(pack.id).mods == []
     manager.close()
-
-
-

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QTextBrowser,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +59,21 @@ class ModDetailsDialog(QDialog):
         self.available = _selectable("Checking…" if details.repo else "—")
         form.addRow("Available releases", self.available)
         form.addRow("In packs", _selectable(_format_packs(details.pack_pins)))
+        if details.included_plugins:
+            toggle = QToolButton()
+            toggle.setText(f"Included plugins ({len(details.included_plugins)})")
+            toggle.setCheckable(True)
+            toggle.setAutoRaise(True)
+            toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            toggle.setArrowType(Qt.ArrowType.RightArrow)
+            items = _selectable("\n".join(details.included_plugins))
+            items.hide()
+            toggle.toggled.connect(items.setVisible)
+            toggle.toggled.connect(lambda opened: toggle.setArrowType(
+                Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow))
+            form.addRow(toggle, items)
+        if details.included_with:
+            form.addRow("Included with", _selectable("\n".join(details.included_with)))
         form.addRow("Requires", _selectable(_format_mods(details.required_mods)))
         form.addRow("Optional", _selectable(_format_mods(details.optional_mods)))
         form.addRow("Incompatible with", _selectable(_format_mods(details.incompatible_mods)))

@@ -375,6 +375,8 @@ class ModDetails:
     required_mods: list[str] | None = None
     optional_mods: list[str] | None = None
     incompatible_mods: list[str] | None = None
+    included_plugins: list[str] = field(default_factory=list)
+    included_with: list[str] = field(default_factory=list)
 
 
 @dataclass

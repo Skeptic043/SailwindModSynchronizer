@@ -89,7 +89,7 @@ def rule_requirements(guids: Iterable[str], *, removal: bool = False) -> list[Re
             if (rule.required or removal) and rule.mod.casefold() in wanted]
 
 
-def dependents_of(target: str, needs: dict[str, list[str]]) -> list[str]:
+def dependents_of(target: str, needs: dict[str, list[set[str]]]) -> list[str]:
     """Return the pins that need ``target``, directly or through other pins, in order.
 
     ``needs`` maps each pin GUID to the pins that provide what it requires.
@@ -100,7 +100,7 @@ def dependents_of(target: str, needs: dict[str, list[str]]) -> list[str]:
     while changed:
         changed = False
         for pin, requirements in needs.items():
-            if pin not in gone and any(provider in gone for provider in requirements):
+            if pin not in gone and any(owners <= gone for owners in requirements):
                 gone.add(pin)
                 found.append(pin)
                 changed = True

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QDialogButtonBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -205,6 +206,7 @@ class _ModChangeBridge(TaskBridge):
 
 
 class MainWindow(QMainWindow):
+    _plugins_read = Signal(str, object)
     def __init__(self, manager: Manager) -> None:
         super().__init__()
         self.manager = manager
@@ -234,6 +236,10 @@ class MainWindow(QMainWindow):
         self._pending_catalog: list | None = None
         self._library_view_dirty = True
         self._pending_prefetch_pack_id: str | None = None
+        self._reading_plugins = set()
+        self._plugin_generation = 0
+        self._inventory = None
+        self._plugins_read.connect(self._pack_plugins_read, Qt.ConnectionType.QueuedConnection)
         self._prefetch_timer = QTimer(self)
         self._prefetch_timer.setSingleShot(True)
         self._prefetch_timer.timeout.connect(self._run_pending_plugin_prefetch)
@@ -332,6 +338,8 @@ class MainWindow(QMainWindow):
         self.pack_view.browse_versions_requested.connect(self._browse_pack_mod_versions)
         self.pack_view.mod_history_requested.connect(self._show_mod_history)
         self.catalog_view.install_requested.connect(self._install_from_catalog)
+        self.catalog_view.bundle_requested.connect(self._view_bundle)
+        self.pack_view.bundled_details_requested.connect(self._bundled_details)
         self.catalog_view.refresh_clicked.connect(self._refresh_catalog)
         self.catalog_view.add_repo_clicked.connect(self._add_catalog_repo)
         self.catalog_view.remove_custom_requested.connect(self._remove_custom_catalog)
@@ -654,6 +662,10 @@ class MainWindow(QMainWindow):
                     packs=all_packs,
                 )
         prereleases = self.manager.config.prerelease_updates
+        self._inventory = None
+        self._package_names = display_names
+        if pack:
+            self._schedule_pack_plugin_prefetch(pack_id)
         self.pack_view.set_pack(
             pack, self.manager.catalog, missing, library_version_rows, display_names, prereleases=prereleases
         )
@@ -721,10 +733,10 @@ class MainWindow(QMainWindow):
         if pack_id:
             self.manager.config.last_pack_id = pack_id
             self.manager.save_config()
-            self._schedule_pack_plugin_prefetch(pack_id)
         self._reload_views()
 
     def _schedule_pack_plugin_prefetch(self, pack_id: str) -> None:
+        self._plugin_generation += 1
         self._pending_prefetch_pack_id = pack_id
         self._prefetch_timer.start(250)
 
@@ -733,10 +745,34 @@ class MainWindow(QMainWindow):
         self._pending_prefetch_pack_id = None
         if self._quitting or not pack_id:
             return
+        if pack_id in self._reading_plugins:
+            self._schedule_pack_plugin_prefetch(pack_id)
+            return
+        self._reading_plugins.add(pack_id)
+        generation = self._plugin_generation
+
+        def read() -> None:
+            try:
+                owners = self.manager.plugin_inventory(self.manager.packs.get(pack_id))
+            except Exception:
+                log.exception("Could not read the plugins of %s", pack_id)
+                owners = None
+            if isValid(self):
+                self._plugins_read.emit(pack_id, (generation, owners))
+
         # Reading every mod's DLLs takes seconds in a large pack; do it after the UI paints so removing/disabling doesn't wait.
-        threading.Thread(
-            target=self.manager.read_pack_plugins, args=(pack_id,), name="sailwind-mod-sync-plugins", daemon=True,
-        ).start()
+        threading.Thread(target=read, name="sailwind-mod-sync-plugins", daemon=True).start()
+
+    def _pack_plugins_read(self, pack_id: str, result) -> None:
+        self._reading_plugins.discard(pack_id)
+        generation, inventory = result if isinstance(result, tuple) else (self._plugin_generation, result)
+        if pack_id != self.current_pack_id() or generation != self._plugin_generation:
+            return
+        if inventory is not None:
+            self._inventory = inventory
+            bundles = inventory.children()
+            self.pack_view.set_bundles(bundles)
+            self.catalog_view.set_bundles(inventory, self._package_names)
 
     @_unless_bulk_running
     def _open_settings(self) -> None:
@@ -2195,6 +2231,37 @@ class MainWindow(QMainWindow):
             f"{guid} is not in the catalog. Use Add Repository to link it to a GitHub repository.",
         )
 
+    def _view_bundle(self, guid: str) -> None:
+        self.tabs.setCurrentWidget(self.pack_view)
+        self.pack_view.reveal_bundle(guid)
+
+    def _bundled_details(self, guid: str, plugin) -> None:
+        if self._inventory and plugin in self._inventory.plugins.get(guid, []):
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Bundled plugin")
+            dialog.resize(480, 190)
+            layout = QVBoxLayout(dialog)
+            layout.setContentsMargins(20, 16, 20, 16)
+            name = self._package_names[guid]
+            for index, text in enumerate((f"{plugin.name} {plugin.version}", plugin.guid,
+                                          f"Included with {name}. Enable, update or remove it through that mod on the Pack tab.")):
+                label = QLabel()
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setText(text)
+                if index == 0:
+                    font = label.font()
+                    font.setBold(True)
+                    label.setFont(font)
+                label.setWordWrap(True)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                layout.addWidget(label)
+            layout.addStretch()
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+            buttons.accepted.connect(dialog.accept)
+            layout.addWidget(buttons)
+            dialog.exec()
+            dialog.deleteLater()
+
     def _show_catalog_details(self, guid: str, repo: str = "") -> None:
         try:
             details = self.manager.catalog_mod_details(guid, repo)
@@ -2217,6 +2284,14 @@ class MainWindow(QMainWindow):
             (lambda: self._show_mod_history(details.guid, mod_name=details.name or details.guid, parent=dialog))
             if pack_id else None
         )
+        if self._inventory and self._inventory.pack.id == pack_id:
+            for guid, items in self._inventory.children().items():
+                pin = self._inventory.pack.find_mod(guid)
+                for item in items:
+                    if item.guid.casefold() == details.guid.casefold():
+                        label = self._package_names.get(guid, guid)
+                        state = "" if pin.enabled else " (disabled)"
+                        details.included_with.append(f"{label} {pin.version} Â· {item.version}{state}")
         dialog = ModDetailsDialog(details, self, on_history=on_history)
         repo = details.repo
 
@@ -2782,6 +2857,7 @@ class MainWindow(QMainWindow):
         pack = self.manager.packs.get(pack_id)
         if self.current_pack_id() == pack_id and self.pack_view.refresh_enabled(pack):
             self.catalog_view._pack = pack
+            self._schedule_pack_plugin_prefetch(pack_id)
             recovery = self.manager.bulk_recovery_path(pack_id)
             self.play_button.setEnabled(recovery is None)
             self.play_button.setToolTip(

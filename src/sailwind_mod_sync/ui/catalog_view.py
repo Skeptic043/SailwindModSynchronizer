@@ -36,6 +36,7 @@ _SOURCE_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 class CatalogView(QWidget):
     install_requested = Signal(str, str)
+    bundle_requested = Signal(str)
     remove_custom_requested = Signal(str, str)
     hide_requested = Signal(str, str)
     details_requested = Signal(str, str)
@@ -45,6 +46,7 @@ class CatalogView(QWidget):
         self._entries: list[CatalogEntry] = []
         self._entries_by_key: dict[str, CatalogEntry] = {}
         self._pack: ModPack | None = None
+        self._bundles = {}
         self._prereleases = False
         self._hidden: set[str] = set()
         self._revealed_key = ""
@@ -109,8 +111,39 @@ class CatalogView(QWidget):
         self._entries = entries
         self._entries_by_key = {source_key(entry): entry for entry in entries}
         self._pack = pack
+        self._bundles = {}
         self._hidden = {key for key in (hidden_guids or []) if key}
         self._apply_filter()
+
+    def set_bundles(self, inventory, names) -> None:
+        bundles = inventory.children()
+        self._providers = inventory.providers()
+        if not bundles and not self._bundles:
+            return
+        self._bundles = {}
+        for guid, plugins in bundles.items():
+            for plugin in plugins:
+                self._bundles.setdefault(plugin.guid.casefold(), []).append((guid, names.get(guid, guid), plugin.version))
+        selected = self._key_at_row(self.table.currentRow())
+        self._apply_filter()
+        self.table.setCurrentCell(self._row_for_key(selected), NAME_COLUMN)
+
+    def _included(self, entry: CatalogEntry):
+        keys = [g.casefold() for g in [entry.primary_guid, *entry.guids]]
+        key = next((g for g in keys if g in self._bundles), "")
+        copies = self._bundles.get(key, [])
+        if not copies or not self._pack:
+            return None
+        active = [c for c in copies if (pin := self._pack.find_mod(c[0])) and pin.enabled]
+        owner, name, version = (active or copies)[0]
+        enabled = [p for p in self._providers[key] if p.enabled]
+        duplicate = len(enabled) > 1
+        if enabled and not active:
+            return None
+        status = "Duplicate plugin" if duplicate else f"Included with {name}"
+        if not active:
+            status += " (disabled)"
+        return owner, status, f"{name} includes version {version}. View it in the Pack tab.", bool(active)
 
     def _apply_filter(self) -> None:
         query = self._filter.text().strip().lower()
@@ -120,7 +153,8 @@ class CatalogView(QWidget):
             for entry in self._entries
             if _entry_matches_filter(entry, query)
             and not is_hidden(entry, self._hidden)
-            and not (hide_in_pack and _pinned_from_entry(entry, self._pack) is not None)
+            and not (hide_in_pack and (_pinned_from_entry(entry, self._pack) is not None
+                                       or ((bundle := self._included(entry)) and bundle[3])))
         ]
         in_pack_bg = _in_pack_row_background(self.table)
         palette = self.table.palette()
@@ -147,7 +181,11 @@ class CatalogView(QWidget):
                     latest_key = (0 if entry.available else 1, version_sort_key(entry.latest_raw))
                     self.table.setItem(index, LATEST_COLUMN, sortable_item(latest, latest_key))
                     status = _catalog_status(entry, self._pack, prereleases=self._prereleases)
-                    self.table.setItem(index, STATUS_COLUMN, sortable_item(status))
+                    bundle = self._included(entry)
+                    status_item = sortable_item(bundle[1] if bundle else status)
+                    if bundle:
+                        status_item.setToolTip(bundle[2])
+                    self.table.setItem(index, STATUS_COLUMN, status_item)
                     published = parse_utc(entry.published_at)
                     local = published.astimezone() if published else None
                     date = sortable_item(local.strftime("%Y/%m/%d") if local else "—",
@@ -167,12 +205,18 @@ class CatalogView(QWidget):
 
     def _set_actions(self, row: int, entry: CatalogEntry) -> None:
         label, tip = catalog_pack_button(entry, self._pack, prereleases=self._prereleases)
-        button = QPushButton(label)
-        button.setEnabled(entry.available and self._pack is not None)
-        button.setToolTip("Select a ModPack first" if self._pack is None else tip)
-        button.clicked.connect(
-            lambda _=False, value=entry: self.install_requested.emit(value.primary_guid, value.repo)
-        )
+        bundle = self._included(entry)
+        if bundle:
+            button = QPushButton("View")
+            button.setToolTip(bundle[2])
+            button.clicked.connect(lambda: self.bundle_requested.emit(bundle[0]))
+        else:
+            button = QPushButton(label)
+            button.setEnabled(entry.available and self._pack is not None)
+            button.setToolTip("Select a ModPack first" if self._pack is None else tip)
+            button.clicked.connect(
+                lambda _=False, value=entry: self.install_requested.emit(value.primary_guid, value.repo)
+            )
         for column, control in ((ACTIONS_COLUMN, button), (REPO_COLUMN, repo_button(entry.repo))):
             cell = QWidget()
             layout = QHBoxLayout(cell)
@@ -291,6 +335,9 @@ class CatalogView(QWidget):
         details.triggered.connect(
             lambda _=False, value=entry: self.details_requested.emit(value.primary_guid, value.repo)
         )
+        if self._included(entry) and entry.available:
+            install = menu.addAction("Choose standalone version…")
+            install.triggered.connect(lambda: self.install_requested.emit(entry.primary_guid, entry.repo))
         menu.addSeparator()
         if entry.custom:
             remove = menu.addAction("Remove from Catalog")

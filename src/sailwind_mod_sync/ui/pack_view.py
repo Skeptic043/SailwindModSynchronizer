@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QTableWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -84,10 +85,13 @@ class PackView(QWidget):
     version_requested = Signal(str, str, str)
     browse_versions_requested = Signal(str)
     mod_history_requested = Signal(str)
+    bundled_details_requested = Signal(str, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._shown_pack_id: str | None = None
+        self._expanded: set[str] = set()
+        self._bundles = {}
         self._enabled_by_guid: dict[str, bool] = {}
         self._subtitle_tail = ""
         self._progress_prefix = ""
@@ -195,7 +199,13 @@ class PackView(QWidget):
         pack_id = pack.id if pack else None
         # Rows are refilled in place, so keep the selected mod selected rather than its row number.
         keep = self._current_guid() if self._shown_pack_id == pack_id else ""
+        self._bundles = {}
+        for row in range(self.table.rowCount()):
+            if self.table.cellWidget(row, 1):
+                self.table.removeCellWidget(row, 1)
+                self.table.setRowHeight(row, self.table.verticalHeader().defaultSectionSize())
         if self._shown_pack_id != pack_id:
+            self._expanded.clear()
             self._filter.clear()
             self._progress_timer.stop()
             self._reset_operation_progress()
@@ -317,11 +327,80 @@ class PackView(QWidget):
         if row >= 0 and row != self.table.currentRow():
             self.table.setCurrentCell(row, max(self.table.currentColumn(), 1))
 
+    def set_bundles(self, bundles) -> None:
+        # One sortable row per pin. Child controls have no independent pack actions.
+        for guid in self._bundles.keys() - bundles.keys():
+            row = self._row_for_guid(guid)
+            if row >= 0:
+                self.table.removeCellWidget(row, 1)
+        self._bundles = bundles
+        self._expanded.intersection_update(bundles)
+        for guid, plugins in bundles.items():
+            row = self._row_for_guid(guid)
+            if row < 0:
+                continue
+            name = self.table.item(row, 1).text()
+            panel = QWidget()
+            panel.setAutoFillBackground(True)
+            panel.setBackgroundRole(QPalette.ColorRole.Base)
+            layout = QVBoxLayout(panel)
+            layout.setContentsMargins(2, 0, 0, 0)
+            layout.setSpacing(0)
+            parent = QToolButton()
+            parent.setAutoRaise(True)
+            parent.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            parent.setCheckable(True)
+            parent.setText(f"{name}  ({len(plugins)} included)".replace("&", "&&"))
+            parent.clicked.connect(lambda _, g=guid: self._toggle_bundle(g))
+            layout.addWidget(parent)
+            for plugin in plugins:
+                child = QPushButton(f"    ↳ {plugin.name}  {plugin.version}".replace("&", "&&"))
+                child.hide()
+                child.setFlat(True)
+                child.setStyleSheet("text-align: left")
+                child.setToolTip(f"{plugin.guid} · Bundled with {name}. Managed with the parent mod.")
+                child.clicked.connect(lambda _, g=guid, p=plugin: self.bundled_details_requested.emit(g, p))
+                layout.addWidget(child)
+            self._enable_row_context_menu(parent, guid)
+            self.table.setCellWidget(row, 1, panel)
+        self._apply_filter()
+
+    def _toggle_bundle(self, guid: str) -> None:
+        self.reveal_mod(guid)
+        self._expanded.symmetric_difference_update({guid})
+        self._apply_filter()
+
+    def reveal_bundle(self, guid: str) -> None:
+        self._expanded.add(guid)
+        self.reveal_mod(guid)
+        self._apply_filter()
+
     def _apply_filter(self) -> None:
         query = self._filter.text().strip().casefold()
         for row in range(self.table.rowCount()):
             items = [self.table.item(row, column) for column in (1, 2)]
             matches = any(item is not None and query in item.text().casefold() for item in items)
+            guid = items[1].text() if items[1] else ""
+            panel = self.table.cellWidget(row, 1)
+            if guid in self._bundles and panel:
+                child_hit = bool(query) and any(query in f"{p.name} {p.guid}".casefold() for p in self._bundles[guid])
+                expanded = guid in self._expanded
+                layout = panel.layout()
+                arrow = Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+                toggle = layout.itemAt(0).widget()
+                toggle.setChecked(expanded)
+                toggle.setArrowType(arrow)
+                toggle.setToolTip("Collapse included plugins" if expanded else "Expand included plugins")
+                height = self.table.verticalHeader().defaultSectionSize()
+                for index in range(1, layout.count()):
+                    child = layout.itemAt(index).widget()
+                    child.setVisible(expanded)
+                    if expanded:
+                        height += child.sizeHint().height()
+                self.table.setRowHeight(row, height)
+                matches = matches or child_hit
+            else:
+                self.table.setRowHeight(row, self.table.verticalHeader().defaultSectionSize())
             self.table.setRowHidden(row, not matches)
         self._apply_action_state()
 

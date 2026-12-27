@@ -2160,7 +2160,7 @@ def test_read_plugins_follow_a_new_download_of_the_same_version(paths: AppPaths,
     pack = manager.packs.create("Deps")
     manager.add_library_mod_to_pack(pack.id, "com.example.api", "1.0.0")
     manager.add_library_mod_to_pack(pack.id, "com.example.consumer", "1.0.0")
-    manager.read_pack_plugins(pack.id)
+    manager.plugin_owners(pack.id)
     assert manager.dependents(pack.id, "com.example.api") == ["com.example.consumer"]
 
     # The same release downloaded again no longer needs the API.
@@ -2545,3 +2545,111 @@ def test_incoming_bundle_conflict_does_not_suggest_an_uninstalled_row(manager, t
     plan = manager.imported_dependency_plan(pack.id)
     assert any("proposed" in line.lower() and "crew" in line for line in plan.problems)
     assert not manager.packs.get(pack.id).find_mod("crew")
+
+def test_bundle_visibility_and_ownership(window, tmp_path):
+    from PySide6.QtWidgets import QPushButton
+    from sailwind_mod_sync.ui.catalog_view import STATUS_COLUMN, ACTIONS_COLUMN
+
+    app, win = window
+    manager = win.manager
+    pid = win.current_pack_id()
+    manager.catalog = [CatalogEntry(name="Black Box", repo="https://github.com/example/api", guids=["api"],
+                                    primary_guid="api", available=True, latest_raw="2.0.0", latest_version="2.0.0")]
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "Black Box", "0.1.0"),))
+    manager.add_library_mod_to_pack(pid, "crew", "1.0.0")
+    win._reload_views()
+    info = manager.local_mod_details("crew", "1.0.0")
+    assert info.included_plugins == ["Black Box 0.1.0"]
+    inventory = manager.plugin_inventory(manager.packs.get(pid))
+    win._pack_plugins_read(pid, inventory)
+    view, catalog = win.pack_view, win.catalog_view
+    assert "Included with crew" in catalog.table.item(0, STATUS_COLUMN).text()
+    button = catalog.table.cellWidget(0, ACTIONS_COLUMN).findChild(QPushButton)
+    assert button.text() == "View"
+    button.click()
+    assert win.tabs.currentWidget() == view
+    assert view.table.rowCount() == 1
+    assert any("Black Box" in b.text() and b.isVisibleTo(view) for b in view.findChildren(QPushButton))
+    win._pack_plugins_read(pid, (win._plugin_generation - 1, None))
+    view.set_bundles({})
+    assert view.table.cellWidget(0, 1) is None
+    _dependency_dll(manager, tmp_path, "alpha", "1.0.0")
+    manager.add_library_mod_to_pack(pid, "alpha", "1.0.0")
+    win._reload_views()
+    win._pack_plugins_read(pid, manager.plugin_inventory(manager.packs.get(pid)))
+    view.table.sortItems(1)
+    view._filter.setText("black box")
+    assert not view.table.isRowHidden(view._row_for_guid("crew"))
+    assert view.table.isRowHidden(view._row_for_guid("alpha"))
+    catalog.hide_in_pack.setChecked(True)
+    assert catalog.table.rowCount() == 0
+    manager.set_mod_enabled(pid, "crew", False)
+    win._reload_views()
+    win._pack_plugins_read(pid, manager.plugin_inventory(manager.packs.get(pid)))
+    assert "disabled" in catalog.table.item(0, STATUS_COLUMN).text().lower()
+    assert not manager.packs.get(pid).find_mod("api")
+
+
+def test_removing_redundant_provider_keeps_consumers(manager, tmp_path):
+    pack = manager.packs.create("Two providers")
+    _dependency_dll(manager, tmp_path, "api", "1.0.0")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "Black Box", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", 1),))
+    for guid in ("api", "consumer", "crew"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    assert not manager.dependents(pack.id, "crew")
+    assert not manager.dependents(pack.id, "api")
+    manager.set_mod_enabled(pack.id, "api", False)
+    assert manager.plugin_owners(pack.id)["api"] == "crew"
+    assert manager.dependents(pack.id, "crew", enabled_only=True) == ["consumer"]
+
+
+def test_catalog_alias_is_the_parent_plugin(manager, tmp_path):
+    pack = manager.packs.create("Aliases")
+    from plugin_metadata_fixture import managed_dll
+    manager.catalog = [CatalogEntry(name="Fishing", primary_guid="old", guids=["old", "new"], repo="",
+                                    latest_raw="2.0.0", latest_version="2.0.0", available=True)]
+    for version, extra in (("1.0.0", ()), ("2.0.0", (("helper", "Helper", "2.0.0"),))):
+        archive = _zip_with(tmp_path / f"old-{version}.zip", {
+            "Fishing/main.dll": managed_dll((("new", "new", version), *extra)),
+        })
+        manager.library.ingest_mod_zip("old", version, archive, version_raw=version, repo="", source_url=archive.name)
+        manager.add_library_mod_to_pack(pack.id, "old", version)
+        inventory = manager.plugin_inventory(manager.packs.get(pack.id))
+        assert "new" in inventory.providers()
+        assert [p.guid for p in inventory.children().get("old", [])] == (["helper"] if extra else [])
+        assert manager.local_mod_details("old", version).included_plugins == (["Helper 2.0.0"] if extra else [])
+
+
+def test_bundle_collapse_and_details(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QPushButton, QToolButton
+    from sailwind_mod_sync.ui.mod_details_dialog import ModDetailsDialog
+
+    app, win = window
+    manager = win.manager
+    pid = win.current_pack_id()
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0", extra=(("api", "Helper", "1.0.0"),))
+    manager.add_library_mod_to_pack(pid, "crew", "1.0.0")
+    win._reload_views()
+    win._pack_plugins_read(pid, manager.plugin_inventory(manager.packs.get(pid)))
+    view = win.pack_view
+    panel = view.table.cellWidget(view._row_for_guid("crew"), 1)
+    toggle = panel.findChild(QToolButton)
+    child = panel.findChild(QPushButton)
+    assert child.isHidden()
+    view._filter.setText("Helper")
+    assert child.isHidden()
+    toggle.click()
+    assert not child.isHidden()
+    sizes = []
+    monkeypatch.setattr(QDialog, "exec", lambda dialog: sizes.append(dialog.size()))
+    child.click()
+    assert sizes[0].width() >= 440 and sizes[0].height() >= 180
+    toggle.click()
+    assert child.isHidden()
+    details = ModDetailsDialog(manager.local_mod_details("crew", "1.0.0"), win)
+    expander = next(b for b in details.findChildren(QToolButton) if "Included plugins" in b.text())
+    assert not expander.isChecked()
+    expander.click()
+    assert expander.isChecked()
+    details.close()

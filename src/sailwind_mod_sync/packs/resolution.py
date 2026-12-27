@@ -9,6 +9,7 @@ from sailwind_mod_sync.game.plugin_metadata import PluginMetadata
 from sailwind_mod_sync.library.store import source_matches
 from sailwind_mod_sync.library.special_mods import known_repo_for, tied_guids
 from sailwind_mod_sync.models import update_target, version_id, version_key, version_parts
+from sailwind_mod_sync.packs.plugins import providers_for
 from sailwind_mod_sync.packs.dependencies import (
     DependencyPlan, Provider, Release, Requirement, plan_dependencies, rule_requirements,
 )
@@ -37,21 +38,14 @@ class Resolution:
         self.pack = manager.packs.get(pack_id)
         self.roots = roots
         self.pins = {p.guid: p for p in self.pack.mods}
-        self.plugins = {}
-        for pin in self.pack.mods:
-            key = roots.get(pin.guid) or manager._downloaded_key(pin)
-            plugins = manager._artifact_plugins(pin.guid, key)
-            if not key and pin.enabled:
-                plugins = [p for folder in pin.plugin_folders
-                           for p in manager._installed_plugins(manager.packs.plugins_dir(pack_id) / folder)]
-            self.plugins[pin.guid] = plugins
+        inventory = manager.plugin_inventory(self.pack)
+        self.plugins = inventory.plugins.copy()
+        self.installed = {g: items for g, items in self.plugins.items() if self.pins[g].enabled}
         for guid, key in roots.items():
-            if guid not in self.plugins:
+            if key:
                 self.plugins[guid] = manager._artifact_plugins(guid, key)
-        self.installed = {guid: (manager._artifact_plugins(guid, manager._downloaded_key(pin))
-                                 if roots.get(guid) and roots[guid] != self.library.pinned_key(pin)
-                                 else self.plugins[guid])
-                          for guid, pin in self.pins.items() if pin.enabled}
+            else:
+                self.plugins.setdefault(guid, [])
         self.proposed = {g for g, key in roots.items()
                          if g not in self.pins or (key and key != self.library.pinned_key(self.pins[g]))}
         self.selected: dict[str, str] = {}
@@ -175,13 +169,11 @@ class Resolution:
             if state in states:
                 return DependencyPlan(name, problems=["No consistent combination of cached versions"])
             states.add(state)
-            providers = defaultdict(list)
+            enabled = set(self.roots) | set(self.selected) | set(self.installed)
+            providers = providers_for(self.plugins, enabled)
             for guid, plugins in self.plugins.items():
-                enabled = guid in self.roots or guid in self.selected or self.pins[guid].enabled
                 if not plugins and tied_guids(guid) and guid in self.pins and self.manager._downloaded_key(self.pins[guid]):
-                    providers[guid.casefold()].append(Provider(guid, enabled, ""))
-                for plugin in plugins:
-                    providers[plugin.guid.casefold()].append(Provider(guid, enabled, plugin.version))
+                    providers[guid.casefold()].append(Provider(guid, guid in enabled, ""))
             unique = {}
             duplicates = {}
             for key, items in providers.items():
