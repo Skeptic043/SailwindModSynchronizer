@@ -435,7 +435,10 @@ class Manager:
                 store_scanned_versions(self.paths, updated)
         return latest
 
-    def add_catalog_repo(self, repo_url: str, progress: ProgressFn | None = None) -> list[CatalogEntry]:
+    def add_catalog_repo(
+        self, repo_url: str, progress: ProgressFn | None = None, *,
+        resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
+    ) -> list[CatalogEntry]:
         repo = canonicalize_repo_url(repo_url)
         ref = parse_repo_url(repo)
         if progress:
@@ -458,6 +461,7 @@ class Manager:
                 "This GitHub release only has source code, or no files at all."
             )
         discovered = []
+        known_bundles: list[CatalogEntry] = []
         with tempfile.TemporaryDirectory(prefix="sms-catalog-") as tmp:
             for index, asset in enumerate(assets):
                 dest = Path(tmp) / (asset.name or f"artifact-{index}")
@@ -474,7 +478,29 @@ class Manager:
                 if needs_repack(dest):
                     dest = repack_as_zip(dest, dest.with_suffix(".zip"))
                 hints = (ref.repo, asset.name or "")
-                discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints, for_catalog=True))
+                try:
+                    discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints, for_catalog=True))
+                except AmbiguousPluginError as exc:
+                    # A shared row can identify a whole folder even when its name matches neither DLL.
+                    folder = exc.unit_name or dest.stem
+                    matches = [
+                        (entry, c) for entry in self.catalog if same_repo(entry.repo, repo)
+                        for c in exc.candidates
+                        if c.guid.casefold() in {g.casefold() for g in (entry.primary_guid, *entry.guids)}
+                    ]
+                    if len(matches) == 1 and not matches[0][0].custom:
+                        entry, _ = matches[0]
+                        if entry not in known_bundles:
+                            known_bundles.append(entry)
+                        continue
+                    if len(matches) == 1 and folder in matches[0][0].plugin_folders:
+                        _, selected = matches[0]
+                    else:
+                        selected = self._select_ambiguous_plugin(
+                            asset.name, exc.candidates, guid=None, resolver=resolve_ambiguous_plugin, error=exc,
+                        )
+                    selected.plugin_folder = folder
+                    discovered.append(selected)
         custom = load_custom_catalog(self.paths)
         added: list[CatalogEntry] = []
         seen: set[str] = set()
@@ -503,6 +529,8 @@ class Manager:
             )
             custom = upsert_custom_entry(custom, entry)
             added.append(entry)
+        if not added and known_bundles:
+            return known_bundles
         if not added and not discovered:
             fallback = _guids_from_discovered([], ref)
             guid = fallback[0]
@@ -1062,15 +1090,18 @@ class Manager:
         key = self.library.pinned_key(pin)
         return key if self.library.has_mod(pin.guid, key) else None
 
+    def pin_plugins(self, pack_id: str, pin: PinnedMod) -> list[PluginMetadata]:
+        key = self._downloaded_key(pin)
+        if not key and pin.enabled:
+            return [p for name in pin.plugin_folders
+                    for p in self._installed_plugins(self.packs.plugins_dir(pack_id) / name)]
+        return self._artifact_plugins(pin.guid, key)
+
     def plugin_inventory(self, pack: ModPack) -> PluginInventory:
         plugins = {}
         included = {}
         for pin in pack.mods:
-            key = self._downloaded_key(pin)
-            declarations = self._artifact_plugins(pin.guid, key)
-            if not key and pin.enabled:
-                declarations = [p for name in pin.plugin_folders
-                                for p in self._installed_plugins(self.packs.plugins_dir(pack.id) / name)]
+            declarations = self.pin_plugins(pack.id, pin)
             plugins[pin.guid] = declarations
             if len(declarations) > 1:
                 entry = find_entry(self.catalog, pin.guid, pin.repo)

@@ -59,7 +59,7 @@ from sailwind_mod_sync.packs.plugin_files import FileConflict
 from sailwind_mod_sync.packs.share import DISCORD_MESSAGE_LIMIT, parse_share_text
 from sailwind_mod_sync.readme import fetch_readme_page
 from sailwind_mod_sync.ui.associate_dialog import AssociateCatalogDialog, AssociateTarget
-from sailwind_mod_sync.ui.catalog_view import CatalogView
+from sailwind_mod_sync.ui.catalog_view import CatalogView, shares_package_folder
 from sailwind_mod_sync.ui.downloads_window import DownloadsWindow
 from sailwind_mod_sync.ui.hidden_mods_dialog import HiddenModsDialog
 from sailwind_mod_sync.ui.background_indicator import BackgroundIndicator
@@ -1515,8 +1515,7 @@ class MainWindow(QMainWindow):
             title="Add repository",
             hint=(
                 "Paste a GitHub or GitLab repository URL. owner/repo also works. "
-                "Each plugin in the latest release is added as its own catalog item, "
-                "even when one repository ships several mods."
+                "Mods in separate folders get separate entries. Plugins bundled in one folder stay together."
             ),
         )
         if not dialog.exec():
@@ -1524,13 +1523,18 @@ class MainWindow(QMainWindow):
         url = dialog.repo_url()
 
         def work(progress):
-            return self.manager.add_catalog_repo(url, progress=progress)
+            return self.manager.add_catalog_repo(
+                url, progress=progress, resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
+            )
 
         self._run(work, self._catalog_repo_added, "Adding repository…")
 
     def _catalog_repo_added(self, result) -> None:
-        self._reload_views()
+        if result is None:
+            return
         entries = result if isinstance(result, list) else [result]
+        if any(entry.custom for entry in entries):
+            self._reload_views()
         names = [getattr(entry, "name", None) or getattr(entry, "primary_guid", "") for entry in entries if entry]
         if not names:
             self.statusBar().showMessage("Catalog: repository added")
@@ -1545,6 +1549,9 @@ class MainWindow(QMainWindow):
                 getattr(entry, "primary_guid", ""), getattr(entry, "repo", "")
             ):
                 break
+        if all(not entry.custom for entry in entries):
+            self.statusBar().showMessage(f"Already in the catalog · {', '.join(names)}")
+            return
         if len(names) == 1:
             guid = getattr(entries[0], "primary_guid", "")
             extra = f" ({guid})" if guid else ""
@@ -1683,6 +1690,15 @@ class MainWindow(QMainWindow):
                 pinned = pack.find_mod(candidate)
                 if pinned is not None:
                     break
+            # A click can arrive before the background inventory has changed Add to View.
+            if entry and not pinned and entry.plugin_folders:
+                wanted = {g.casefold() for g in search}
+                for pin in pack.mods:
+                    if shares_package_folder(entry, pin) and any(
+                        p.guid.casefold() in wanted for p in self.manager.pin_plugins(pack_id, pin)
+                    ):
+                        self._view_bundle(pin.guid)
+                        return
         source = (entry.repo if entry else "") or repo or (pinned.repo if pinned else "")
         name = (entry.name if entry else "") or guid
         switching = pinned is not None and bool(pinned.repo) and not same_repo(pinned.repo, source)

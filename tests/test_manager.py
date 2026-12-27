@@ -2814,3 +2814,68 @@ def test_bundle_version_choice(manager, tmp_path):
     manager.add_library_mod_to_pack(pack.id, "consumer", "1.0.0")
     plan = manager.imported_dependency_plan(pack.id)
     assert not plan.disable and plan.problems
+
+
+def test_catalog_bundle_uses_repository_identity_or_asks(manager, tmp_path, monkeypatch):
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.catalog.custom import load_custom_catalog
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    repo = "https://github.com/TheOriginOfAllEvil/The-Gaff-Pack"
+    folder = "Crystal Isles Sail Pack"
+    jackyard = "com.TheOriginOfAllEvil.S_Jackyard1"
+    topsail = "com.TheOriginOfAllEvil.S_Topsail1"
+    archive = _zip_with(tmp_path / "Crystal.Isles.Sail.Pack.v0.5.0.zip", {
+        f"{folder}/S_Jackyard1_Patcher.dll": managed_dll(((jackyard, "Jackyard Loader", "1.1.0"),)),
+        f"{folder}/S_Topsail1_Patcher.dll": managed_dll(((topsail, "Topsail Loader", "1.1.0"),)),
+    })
+    release = RemoteRelease(tag="0.5.0", name="0.5.0", assets=[ReleaseAsset(archive.name, "https://example/mod.zip")])
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", lambda *args, **kw: release)
+    monkeypatch.setattr("sailwind_mod_sync.manager.download_release_asset",
+                        lambda http, asset, dest, **kw: dest.write_bytes(archive.read_bytes()))
+    entry = CatalogEntry(name="The Gaff Pack", repo=repo, primary_guid=topsail.lower(), guids=[topsail.lower()],
+                         latest_raw="0.5.0", latest_version="0.5.0", available=True, plugin_folders=[folder])
+    manager.catalog = [entry]
+    assert manager.add_catalog_repo(repo) == [entry]
+    assert not load_custom_catalog(manager.paths)
+
+    fork = "https://github.com/example/The-Gaff-Pack"
+    with pytest.raises(ChangeCancelled):
+        manager.add_catalog_repo(fork, resolve_ambiguous_plugin=lambda *_: None)
+    assert not load_custom_catalog(manager.paths)
+    added = manager.add_catalog_repo(fork, resolve_ambiguous_plugin=lambda name, candidates: jackyard)
+    assert len(added) == 1 and added[0].primary_guid == jackyard
+    assert added[0].repo == fork and added[0].plugin_folders == [folder]
+    again = manager.add_catalog_repo(fork, resolve_ambiguous_plugin=lambda *_: topsail)
+    assert [e.primary_guid for e in again] == [jackyard]
+    assert [e.primary_guid for e in load_custom_catalog(manager.paths)] == [jackyard]
+
+
+
+def test_catalog_reveals_bundle_pinned_by_companion(window, tmp_path, monkeypatch):
+    from sailwind_mod_sync.ui.catalog_view import STATUS_COLUMN
+
+    app, win = window
+    manager = win.manager
+    pid = win.current_pack_id()
+    repo = "https://github.com/example/sail-pack"
+    entry = CatalogEntry(name="Sail Pack", repo=repo, primary_guid="topsail", guids=["topsail"],
+                         latest_raw="0.5.0", latest_version="0.5.0", available=True, plugin_folders=["jackyard"])
+    manager.catalog = [entry]
+    _dependency_dll(manager, tmp_path, "jackyard", "1.1.0", extra=(("topsail", "Topsail", "1.1.0"),))
+    manager.add_library_mod_to_pack(pid, "jackyard", "1.1.0", repo=repo)
+    win._reload_views()
+    catalog = win.catalog_view
+    monkeypatch.setattr(win, "_choose_mod_version", lambda *a, **kw: pytest.fail("second installation offered"))
+    win._install_from_catalog(entry.primary_guid, repo)
+    assert win.tabs.currentWidget() == win.pack_view
+    catalog.hide_in_pack.setChecked(True)
+    catalog._filter.setText("other mod")
+    win._catalog_repo_added([entry])
+    assert "already" in win.statusBar().currentMessage().lower()
+    win._pack_plugins_read(pid, manager.plugin_inventory(manager.packs.get(pid)))
+    assert catalog.selected_mod() == ("Sail Pack", repo)
+    assert catalog.table.item(0, STATUS_COLUMN).text() == "In pack"
+    assert not any("standalone" in action.text() for action in catalog._menu_for_entry(entry).actions())
+    assert not manager.packs.get(pid).find_mod("topsail")

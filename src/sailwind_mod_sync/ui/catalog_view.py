@@ -128,6 +128,11 @@ class CatalogView(QWidget):
         self._apply_filter()
         self.table.setCurrentCell(self._row_for_key(selected), NAME_COLUMN)
 
+    def _same_package(self, entry: CatalogEntry, owner: str) -> bool:
+        # A local import may use a companion plugin as the pin for the same release.
+        pin = self._pack.find_mod(owner) if self._pack else None
+        return bool(pin and shares_package_folder(entry, pin))
+
     def _included(self, entry: CatalogEntry):
         keys = [g.casefold() for g in [entry.primary_guid, *entry.guids]]
         key = next((g for g in keys if g in self._bundles), "")
@@ -140,6 +145,9 @@ class CatalogView(QWidget):
         duplicate = len(enabled) > 1
         if enabled and not active:
             return None
+        if not duplicate and self._same_package(entry, owner):
+            status = "In pack" if active else "In pack (disabled)"
+            return owner, status, f"Installed as {name}. View the full bundle in Pack.", bool(active)
         status = "Duplicate plugin" if duplicate else f"Included with {name}"
         if not active:
             status += " (disabled)"
@@ -335,7 +343,8 @@ class CatalogView(QWidget):
         details.triggered.connect(
             lambda _=False, value=entry: self.details_requested.emit(value.primary_guid, value.repo)
         )
-        if self._included(entry) and entry.available:
+        bundle = self._included(entry)
+        if bundle and entry.available and not self._same_package(entry, bundle[0]):
             install = menu.addAction("Choose standalone version…")
             install.triggered.connect(lambda: self.install_requested.emit(entry.primary_guid, entry.repo))
         menu.addSeparator()
@@ -381,6 +390,10 @@ def catalog_pack_button(entry: CatalogEntry, pack: ModPack | None, *, prerelease
         "In pack",
         f"Already in the pack at {pinned.version_raw or pinned.version}. Click to choose a different version.",
     )
+
+
+def shares_package_folder(entry: CatalogEntry, pin: PinnedMod) -> bool:
+    return bool(same_repo(pin.repo, entry.repo) and set(pin.plugin_folders).intersection(entry.plugin_folders))
 
 
 def _pinned_for_entry(entry: CatalogEntry, pack: ModPack | None) -> PinnedMod | None:
