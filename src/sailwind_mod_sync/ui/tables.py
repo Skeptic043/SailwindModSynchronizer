@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 
 from PySide6.QtCore import QByteArray, QObject, Qt, Signal
@@ -130,13 +130,28 @@ class ColumnLayout(QObject):
 
     changed = Signal()
 
-    def __init__(self, table: QTableWidget, *, locked: set[int], previous_count: int | None = None) -> None:
+    def __init__(
+        self,
+        table: QTableWidget,
+        *,
+        locked: set[int],
+        previous_count: int | None = None,
+        previous_counts: Iterable[int] = (),
+        default_hidden: Collection[int] = (),
+    ) -> None:
         super().__init__(table)
         self._table = table
         self._locked = set(locked)
-        self._previous_count = previous_count
+        counts = list(previous_counts)
+        if previous_count is not None and previous_count not in counts:
+            counts.append(previous_count)
+        self._previous_counts = tuple(counts)
+        self._default_hidden = set(default_hidden) - self._locked
         self._default_widths = [table.columnWidth(column) for column in range(table.columnCount())]
         header = table.horizontalHeader()
+        self._default_order = [header.logicalIndex(visual) for visual in range(header.count())]
+        for column in self._default_hidden:
+            table.setColumnHidden(column, True)
         header.setSectionsMovable(True)
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._show_header_menu)
@@ -174,9 +189,13 @@ class ColumnLayout(QObject):
     def reset(self) -> None:
         """Restore the default column order, visibility and widths. Sorting is left alone."""
         header = self._table.horizontalHeader()
+        for target_visual, column in enumerate(self._default_order):
+            header.moveSection(header.visualIndex(column), target_visual)
         for column, width in enumerate(self._default_widths):
-            header.moveSection(header.visualIndex(column), column)
-            header.showSection(column)
+            if column in self._default_hidden:
+                header.hideSection(column)
+            else:
+                header.showSection(column)
             header.resizeSection(column, width)
         self.changed.emit()
 
@@ -192,18 +211,25 @@ class ColumnLayout(QObject):
             # Qt can place appended columns at position -1 when restoring a shorter layout.
             # Expand the old layout first, resizing the split action column and its new neighbors.
             count = self._table.columnCount()
-            if self._previous_count is not None:
-                legacy = QTableWidget(0, self._previous_count)
+            for prev in self._previous_counts:
+                if prev >= count:
+                    continue
+                legacy = QTableWidget(0, prev)
                 old = legacy.horizontalHeader()
-                if (old.restoreState(header_state) and old.count() == self._previous_count
+                if (old.restoreState(header_state) and old.count() == prev
                         and all(old.sectionPosition(i) >= 0 for i in range(old.count()))):
                     legacy.setColumnCount(count)
-                    for column in range(self._previous_count - 1, count):
-                        if not old.isSectionHidden(column):
+                    resize_from = prev - 1 if prev == 6 else prev
+                    for column in range(resize_from, count):
+                        if column >= prev and column in self._default_hidden:
                             old.resizeSection(column, self._default_widths[column])
-                    for column in range(self._previous_count, count):
+                            old.hideSection(column)
+                        elif not old.isSectionHidden(column):
+                            old.resizeSection(column, self._default_widths[column])
+                    for column in range(prev, count):
                         old.moveSection(old.visualIndex(column), header.visualIndex(column))
                     header_state = old.saveState()
+                    break
             blocked = header.blockSignals(True)
             default = header.saveState()
             if (not header.restoreState(header_state) or header.count() != count
