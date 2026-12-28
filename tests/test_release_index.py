@@ -115,6 +115,14 @@ def test_fetch_release_index_caches_with_etag_and_handles_304_and_404(paths: App
         client.close()
 
 
+def test_unreadable_cached_release_index_is_ignored(paths: AppPaths) -> None:
+    from sailwind_mod_sync.catalog.release_index import load_cached_release_index
+
+    paths.release_index_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.release_index_file.write_bytes(b"\xff\xfe not text")
+    assert load_cached_release_index(paths) is None
+
+
 def test_fresh_index_releases_filters_stale_entries() -> None:
     now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
     fresh_idx = merge_release_index(
