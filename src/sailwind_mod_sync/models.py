@@ -194,6 +194,8 @@ class CatalogEntry:
     """A GitHub prerelease newer than ``latest_raw``, as found by an update scan, or "" when there is none."""
     published_at: str = ""
     """Publication time of latest_raw, when supplied by the release host."""
+    download_size: int = 0
+    """Download size in bytes of the selected release asset for latest_raw, or 0 when unknown."""
 
     @property
     def guid_label(self) -> str:
