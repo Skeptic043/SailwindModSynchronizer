@@ -2879,3 +2879,72 @@ def test_catalog_reveals_bundle_pinned_by_companion(window, tmp_path, monkeypatc
     assert catalog.table.item(0, STATUS_COLUMN).text() == "In pack"
     assert not any("standalone" in action.text() for action in catalog._menu_for_entry(entry).actions())
     assert not manager.packs.get(pid).find_mod("topsail")
+
+
+def test_plugin_cache_persists_across_managers_and_invalidates_on_change(manager, tmp_path, monkeypatch):
+    import sailwind_mod_sync.manager as manager_module
+    from sailwind_mod_sync.manager import Manager
+
+    pack = manager.packs.create("Cached")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("api", "2.0.0"),))
+    manager.add_library_mod_to_pack(pack.id, "consumer", "1.0.0")
+    inv1 = manager.plugin_inventory(manager.packs.get(pack.id))
+    assert manager.paths.plugin_cache_file.is_file()
+    expected = inv1.plugins["consumer"]
+    assert expected and expected[0].dependencies
+
+    reloaded = Manager(paths=manager.paths, config=manager.config, http=manager.http)
+    calls = []
+    real_folder_plugins = manager_module.folder_plugins
+
+    def counted_folder_plugins(folder):
+        calls.append(folder)
+        return real_folder_plugins(folder)
+
+    monkeypatch.setattr(manager_module, "folder_plugins", counted_folder_plugins)
+    inv2 = reloaded.plugin_inventory(reloaded.packs.get(pack.id))
+    assert not calls
+    assert inv2.plugins["consumer"] == expected
+    assert inv2.plugins["consumer"][0].dll == expected[0].dll
+
+    # Corrupt cache file is ignored cleanly and rebuilt.
+    manager.paths.plugin_cache_file.write_text("{not valid json", encoding="utf-8")
+    rebuilt = Manager(paths=manager.paths, config=manager.config, http=manager.http)
+    inv3 = rebuilt.plugin_inventory(rebuilt.packs.get(pack.id))
+    assert calls
+    assert inv3.plugins["consumer"] == expected
+
+    # Replacing a DLL in place invalidates the cached entry even if metadata.json is untouched.
+    import os
+    calls.clear()
+    extracted = rebuilt.library.mod_extracted("consumer", "1.0.0")
+    dll = next(extracted.rglob("*.dll"))
+    stat = dll.stat()
+    os.utime(dll, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    rebuilt._plugin_cache.clear()
+    rebuilt.plugin_inventory(rebuilt.packs.get(pack.id))
+    assert calls == [extracted]
+
+
+def test_bulk_update_rollback_names_failing_mod(manager, tmp_path, monkeypatch):
+    pack = manager.packs.create("BulkRollback")
+    for guid in ("alpha", "beta"):
+        manager.catalog.append(CatalogEntry(name=guid, repo=f"https://github.com/example/{guid}", guids=[guid],
+                                            primary_guid=guid, latest_raw="v2.0.0", latest_version="2.0.0",
+                                            available=True))
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+        _dependency_dll(manager, tmp_path, guid, "2.0.0")
+    monkeypatch.setattr(manager, "_cache_release", lambda guid, repo, version, raw, progress: (version, repo))
+    real_add = manager.add_library_mod_to_pack
+
+    def fail_beta(pack_id, guid, key, **kwargs):
+        if guid == "beta":
+            raise OSError("disk full")
+        return real_add(pack_id, guid, key, **kwargs)
+
+    monkeypatch.setattr(manager, "add_library_mod_to_pack", fail_beta)
+    updated, failed = manager.update_mods(pack.id, ["alpha", "beta"], resolve_dependencies=lambda _p: True)
+    assert updated == []
+    assert len(failed) == 1
+    assert "beta" in failed[0] and "disk full" in failed[0]

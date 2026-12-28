@@ -5,6 +5,7 @@ import os
 import logging
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable, Collection, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -55,7 +56,13 @@ from sailwind_mod_sync.game.bepinex import (
 from sailwind_mod_sync.game.wait_window import linux_game_process_running, window_exists_for_image
 from sailwind_mod_sync.game.detect import detect_game_path, resolve_game_dir
 from sailwind_mod_sync.game.launch import launch_modded, launch_vanilla
-from sailwind_mod_sync.game.plugin_metadata import PluginMetadata, folder_plugins, outside_dependencies
+from sailwind_mod_sync.fileutil import atomic_write_json
+from sailwind_mod_sync.game.plugin_metadata import (
+    PluginDependency,
+    PluginMetadata,
+    folder_plugins,
+    outside_dependencies,
+)
 from sailwind_mod_sync.game.scan_plugins import (
     AmbiguousPluginError,
     DiscoveredPlugin,
@@ -185,7 +192,12 @@ class Manager:
         self.http = http or HttpClient(self.config.token())
         self.library = LibraryStore(self.paths)
         self.packs = PackStore(self.paths)
-        self._plugin_cache: dict[tuple[str, str, int], list[PluginMetadata]] = {}
+        self._plugin_cache_lock = threading.RLock()
+        self._plugin_cache_write_lock = threading.Lock()
+        self._plugin_cache: dict[tuple, list[PluginMetadata]] = {}
+        self._disk_plugin_cache: dict[str, dict] = self._load_plugin_cache()
+        self._plugin_cache_generation = 0
+        self._plugin_cache_saved_generation = 0
         self.last_update_scan_checked = 0
         self.last_update_scan_skipped = 0
         self.aliases = load_aliases(self.paths)
@@ -200,6 +212,7 @@ class Manager:
             self.save_config()
 
     def close(self) -> None:
+        self._save_plugin_cache()
         if self._owns_http:
             self.http.close()
 
@@ -1071,8 +1084,37 @@ class Manager:
                 return
         if current is not None and not current.enabled and coop_enabled:
             self._set_bulk_mod_enabled(pack_id, PLAYER_MODEL_GUID, True, resolve_conflicts)
+    def _load_plugin_cache(self) -> dict[str, dict]:
+        path = self.paths.plugin_cache_file
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            log.warning("Could not read plugin cache %s: %s", path, exc)
+            return {}
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return {}
+        entries = data.get("entries")
+        return dict(entries) if isinstance(entries, dict) else {}
+
+    def _save_plugin_cache(self) -> None:
+        with self._plugin_cache_write_lock:
+            with self._plugin_cache_lock:
+                generation = self._plugin_cache_generation
+                if generation == self._plugin_cache_saved_generation:
+                    return
+                payload = {"version": 1, "entries": dict(self._disk_plugin_cache)}
+            try:
+                atomic_write_json(self.paths.plugin_cache_file, payload)
+            except OSError as exc:
+                log.warning("Could not write plugin cache %s: %s", self.paths.plugin_cache_file, exc)
+                return
+            with self._plugin_cache_lock:
+                self._plugin_cache_saved_generation = max(self._plugin_cache_saved_generation, generation)
+
     def _artifact_plugins(self, guid: str, key: str | None) -> list[PluginMetadata]:
-        """Return the plugins the library artifact declares, read once per download; none without an artifact."""
+        """Return the plugins the library artifact declares, cached across launches; none without an artifact."""
         if key is None:
             return []
         try:
@@ -1080,10 +1122,29 @@ class Manager:
             written = (self.library.mod_dir(guid, key) / "metadata.json").stat().st_mtime_ns
         except OSError:
             written = 0
-        cache_key = (guid, key, written)
-        if cache_key not in self._plugin_cache:
-            self._plugin_cache[cache_key] = folder_plugins(self.library.mod_extracted(guid, key))
-        return self._plugin_cache[cache_key]
+        extracted = self.library.mod_extracted(guid, key)
+        fingerprint = _artifact_fingerprint(written, extracted)
+        cache_key = (guid, key, fingerprint)
+        disk_key = f"{guid}\0{key}"
+        disk_fp = [written, [list(item) for item in fingerprint[1]]]
+        with self._plugin_cache_lock:
+            cached = self._plugin_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            entry = self._disk_plugin_cache.get(disk_key)
+            if isinstance(entry, dict) and entry.get("fingerprint") == disk_fp:
+                restored = _deserialize_plugins(entry.get("plugins"), extracted)
+                if restored is not None:
+                    self._plugin_cache[cache_key] = restored
+                    return restored
+            plugins = folder_plugins(extracted)
+            self._plugin_cache[cache_key] = plugins
+            self._disk_plugin_cache[disk_key] = {
+                "fingerprint": disk_fp,
+                "plugins": _serialize_plugins(plugins, extracted),
+            }
+            self._plugin_cache_generation += 1
+            return plugins
 
     def _downloaded_key(self, pin: PinnedMod) -> str | None:
         """Return the library key of the pin's version, or None while it isn't downloaded."""
@@ -1107,6 +1168,7 @@ class Manager:
                 entry = find_entry(self.catalog, pin.guid, pin.repo)
                 if children := bundled(pin.guid, declarations, entry):
                     included[pin.guid] = children
+        self._save_plugin_cache()
         return PluginInventory(pack, plugins, included)
 
     def plugin_owners(self, pack_id: str) -> dict[str, str]:
@@ -1117,9 +1179,10 @@ class Manager:
             cache_key = (str(folder), "", folder.stat().st_mtime_ns)
         except OSError:
             return []
-        if cache_key not in self._plugin_cache:
-            self._plugin_cache[cache_key] = folder_plugins(folder)
-        return self._plugin_cache[cache_key]
+        with self._plugin_cache_lock:
+            if cache_key not in self._plugin_cache:
+                self._plugin_cache[cache_key] = folder_plugins(folder)
+            return self._plugin_cache[cache_key]
 
     def dependents(self, pack_id: str, guid: str, *, enabled_only: bool = False) -> list[str]:
         """Return the pins that depend on ``guid``, directly or through other pins, to offer removing or disabling.
@@ -1646,9 +1709,11 @@ class Manager:
         resolve_conflicts: ConflictResolver | None = None,
         resolve_dependencies: DependencyResolver | None = None,
     ) -> tuple[list[PinnedMod], list[str]]:
-        """Update each mod of ``guids`` in the pack, carrying on past mods that fail.
+        """Update each mod of ``guids`` in the pack.
 
-        Return the updated pins and a ``"guid: reason"`` line for each mod that could not be updated.
+        Download failures are skipped individually. When dependency review is enabled, applying the
+        staged batch runs atomically and rolls back all reviewed updates in that pack on failure.
+        Return the updated pins and a failure line for each mod or batch that could not be updated.
         """
         updated: list[PinnedMod] = []
         failures: list[str] = []
@@ -1678,6 +1743,7 @@ class Manager:
         if staged:
             pack = self.packs.get(pack_id)
             roots = {g: key for g, (key, _) in staged.items() if pack.find_mod(g).enabled}
+            current_guid = ""
             try:
                 plan = Resolution(self, pack_id, roots).solve(pack.name)
                 with self.packs.changes(pack_id):
@@ -1685,18 +1751,21 @@ class Manager:
                                              resolve_conflicts=resolve_conflicts)
                     current = self.packs.get(pack_id)
                     for guid, (key, repo) in staged.items():
+                        current_guid = guid
                         # Preserve the choice just approved for a previously disabled dependency.
                         if guid not in roots and current.find_mod(guid).enabled:
                             continue
                         updated.append(self.add_library_mod_to_pack(
                             pack_id, guid, key, repo=repo, progress=progress, resolve_conflicts=resolve_conflicts,
                         ))
+                    current_guid = ""
             except ChangeCancelled:
                 return [], failures
             except BulkRollbackError:
                 raise
             except Exception as exc:
-                return [], [*failures, f"Rolled back the reviewed updates in {pack.name}: {exc}"]
+                where = f" while updating {current_guid}" if current_guid else ""
+                return [], [*failures, f"Rolled back the reviewed updates in {pack.name}{where}: {exc}"]
         return updated, failures
 
     def updatable_guids(self, pack: ModPack) -> list[str]:
@@ -2710,6 +2779,79 @@ def _copy_matching_configs(source: Path, dest: Path, guids: set[str]) -> None:
         stem = cfg.stem.lower()
         if stem in wanted:
             shutil.copy2(cfg, dest / cfg.name)
+
+
+def _artifact_fingerprint(metadata_mtime: int, extracted: Path) -> tuple[int, tuple[tuple[str, int, int], ...]]:
+    dlls: list[tuple[str, int, int]] = []
+    if extracted.is_dir():
+        for dll in sorted(extracted.rglob("*.dll")):
+            try:
+                st = dll.stat()
+            except OSError:
+                continue
+            dlls.append((dll.relative_to(extracted).as_posix(), st.st_size, st.st_mtime_ns))
+    return (metadata_mtime, tuple(dlls))
+
+
+def _serialize_plugins(plugins: list[PluginMetadata], extracted: Path) -> list[dict]:
+    rows: list[dict] = []
+    for plugin in plugins:
+        rel: str | None = None
+        if plugin.dll is not None:
+            try:
+                rel = plugin.dll.relative_to(extracted).as_posix()
+            except ValueError:
+                rel = None
+        rows.append({
+            "guid": plugin.guid,
+            "name": plugin.name,
+            "version": plugin.version,
+            "dependencies": [[d.guid, d.hard, d.minimum_version] for d in plugin.dependencies],
+            "incompatibilities": list(plugin.incompatibilities),
+            "dll": rel,
+        })
+    return rows
+
+
+def _deserialize_plugins(raw: object, extracted: Path) -> list[PluginMetadata] | None:
+    if not isinstance(raw, list):
+        return None
+    plugins: list[PluginMetadata] = []
+    try:
+        for item in raw:
+            if not isinstance(item, dict):
+                return None
+            deps_raw = item.get("dependencies", [])
+            incomp_raw = item.get("incompatibilities", [])
+            if not isinstance(deps_raw, list) or not isinstance(incomp_raw, list):
+                return None
+            deps_list: list[PluginDependency] = []
+            for d in deps_raw:
+                if not isinstance(d, list) or len(d) < 2 or not isinstance(d[1], bool):
+                    return None
+                deps_list.append(PluginDependency(str(d[0]), d[1], str(d[2]) if len(d) > 2 else ""))
+            incompats = tuple(str(x) for x in incomp_raw)
+            rel = item.get("dll")
+            if rel is None:
+                dll = None
+            else:
+                if not isinstance(rel, str):
+                    return None
+                rel_path = Path(rel)
+                if rel_path.is_absolute() or ".." in rel_path.parts:
+                    return None
+                dll = extracted / rel_path
+            plugins.append(PluginMetadata(
+                guid=str(item["guid"]),
+                name=str(item["name"]),
+                version=str(item["version"]),
+                dependencies=tuple(deps_list),
+                incompatibilities=incompats,
+                dll=dll,
+            ))
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    return plugins
 
 
 def _guids_from_discovered(discovered, ref) -> list[str]:

@@ -1983,30 +1983,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _enable_mod(self, pack_id: str, guid: str) -> None:
-        """Turn ``guid`` on, asking whether to turn on what it needs too and to add what is missing."""
-        pin = self.manager.packs.get(pack_id).find_mod(guid)
-        plan = self.manager.dependency_plan(pack_id, guid, self.manager.library.pinned_key(pin))
-        tied = {partner.casefold() for partner in tied_guids(guid)}
-        also = [g for g in plan.enable if g.casefold() not in tied]
-        name = self.manager.mod_display_name
-        if not (also or plan.disable or plan.download or plan.update or plan.problems or plan.missing):
-            self._start_mod_changes(pack_id, True, guid=guid)
-            return
-
-        def work(progress):
-            with self.manager.packs.changes(pack_id):
-                def ask(review):
-                    if review.enable and not (review.disable or review.download or review.update or review.problems or review.missing):
-                        return self._gui_call(ask_enable_required, name(guid), [name(g) for g in also], self)
-                    return self._resolve_dependencies(review)
-
-                self.manager.review_dependencies(
-                    pack_id, plan, ask, progress=progress,
-                    resolve_conflicts=self._resolve_file_conflicts, resolve_unowned_folders=self._resolve_unowned_folders,
-                )
-                self.manager.set_mod_enabled(pack_id, guid, True, resolve_conflicts=self._resolve_file_conflicts)
-
-        self._run(work, lambda _r: self._reload_views(), f"Checking dependencies for {guid}…")
+        """Turn ``guid`` on, checking dependencies in the background so the window stays responsive."""
+        self._start_mod_changes(pack_id, True, guid=guid, check_dependencies=True)
 
     def _ask_dependents(self, guid: str, dependents: list[str], action: str) -> bool | None:
         name = self.manager.mod_display_name
@@ -2755,6 +2733,7 @@ class MainWindow(QMainWindow):
 
     def _start_mod_changes(
         self, pack_id: str, enabled: bool, *, guid: str | None = None, also: list[str] | None = None,
+        check_dependencies: bool = False,
     ) -> None:
         if self._busy or self._mod_scan_running:
             # A clicked checkbox has already changed visually. Restore the
@@ -2797,6 +2776,8 @@ class MainWindow(QMainWindow):
         queued = Qt.ConnectionType.QueuedConnection
         if guid is None:
             bridge.progress.connect(self.pack_view.subtitle.setToolTip, queued)
+        elif check_dependencies:
+            bridge.progress.connect(self.statusBar().showMessage, queued)
         bridge.enabled_changed.connect(self.pack_view.mod_enabled_changed, queued)
         bridge.finished.connect(self._bulk_finished, queued)
         bridge.failed.connect(self._bulk_failed, queued)
@@ -2817,11 +2798,42 @@ class MainWindow(QMainWindow):
                         disabled_by_review = {p.guid for p in self.manager.packs.get(pack_id).mods if not p.enabled}
                 return result[0], result[1], disabled_by_review
         else:
-            work = lambda progress: self.manager.set_mods_enabled(
-                pack_id, enabled, guids={guid, *(also or [])}, progress=progress,
-                on_changed=bridge.enabled_changed.emit,
-                resolve_conflicts=self._resolve_file_conflicts,
-            )
+            def work(progress):
+                targets = {guid, *(also or [])}
+                if check_dependencies:
+                    pin = self.manager.packs.get(pack_id).find_mod(guid)
+                    if pin is not None:
+                        plan = self.manager.dependency_plan(pack_id, guid, self.manager.library.pinned_key(pin))
+                        tied = {partner.casefold() for partner in tied_guids(guid)}
+                        needed = [g for g in plan.enable if g.casefold() not in tied]
+                        if needed or plan.disable or plan.download or plan.update or plan.problems or plan.missing:
+                            name = self.manager.mod_display_name
+                            with self.manager.packs.changes(pack_id):
+                                def ask(review):
+                                    enable_now = [g for g in review.enable if g.casefold() not in tied]
+                                    if enable_now and not (
+                                        review.disable or review.download or review.update
+                                        or review.problems or review.missing
+                                    ):
+                                        return self._gui_call(
+                                            ask_enable_required, name(guid), [name(g) for g in enable_now], self
+                                        )
+                                    return self._resolve_dependencies(review)
+
+                                self.manager.review_dependencies(
+                                    pack_id, plan, ask, progress=progress,
+                                    resolve_conflicts=self._resolve_file_conflicts,
+                                    resolve_unowned_folders=self._resolve_unowned_folders,
+                                )
+                                self.manager.set_mod_enabled(
+                                    pack_id, guid, True, resolve_conflicts=self._resolve_file_conflicts
+                                )
+                            return ("reviewed",)
+                return self.manager.set_mods_enabled(
+                    pack_id, enabled, guids=targets, progress=progress,
+                    on_changed=bridge.enabled_changed.emit,
+                    resolve_conflicts=self._resolve_file_conflicts,
+                )
         try:
             self._bulk_thread = run_background(work, bridge)
         except Exception as exc:
@@ -2832,7 +2844,15 @@ class MainWindow(QMainWindow):
             kind = event.type()
             if kind == QEvent.Type.Shortcut:
                 # QAction and QShortcut can activate without a mouse event on
-                # a widget. Limit interception to objects owned by this window.
+                # a widget. Limit interception to objects owned by this window,
+                # while leaving active modal review/conflict dialogs usable.
+                modal = QApplication.activeModalWidget()
+                if modal is not None and modal is not self:
+                    owner = watched
+                    while owner is not None:
+                        if owner is modal:
+                            return super().eventFilter(watched, event)
+                        owner = owner.parent()
                 owner = watched
                 while owner is not None:
                     if owner is self:
@@ -2894,7 +2914,7 @@ class MainWindow(QMainWindow):
                     self._bulk_disabled.append((button, button.isEnabled()))
                 button.setEnabled(False)
 
-    def _finish_bulk(self):
+    def _finish_bulk(self, *, reload_all: bool = False):
         pack_id = self._bulk_pack_id
         self._set_single_input_blocked(False)
         self._busy = False
@@ -2909,6 +2929,9 @@ class MainWindow(QMainWindow):
             self._bridge.deleteLater()
             self._bridge = None
         pack = self.manager.packs.get(pack_id)
+        if reload_all:
+            self._reload_views()
+            return pack
         if self.current_pack_id() == pack_id and self.pack_view.refresh_enabled(pack):
             self.catalog_view._pack = pack
             self._schedule_pack_plugin_prefetch(pack_id)
@@ -2925,6 +2948,10 @@ class MainWindow(QMainWindow):
     def _bulk_finished(self, result) -> None:
         if result is None:
             self._finish_bulk()
+            return
+        if result == ("reviewed",):
+            self._finish_bulk(reload_all=True)
+            self.statusBar().showMessage("Mod enabled")
             return
         changed, failures = result[:2]
         disabled_by_review = result[2] if len(result) > 2 else set()

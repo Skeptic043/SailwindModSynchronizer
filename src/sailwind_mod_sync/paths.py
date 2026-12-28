@@ -35,6 +35,7 @@ class AppPaths:
         self.library_mods = self.root / "library" / "mods"
         self.library_bepinex = self.root / "library" / "bepinex"
         self.aliases_file = self.root / "library" / "aliases.json"
+        self.plugin_cache_file = self.root / "library" / "plugin_cache.json"
         self.packs_dir = self.root / "packs"
         self.backups_dir = self.root / "backups"
         self.updates_dir = self.root / "updates"

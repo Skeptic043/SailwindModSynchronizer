@@ -284,3 +284,19 @@ def test_launcher_wait_block_is_parsed_before_it_runs() -> None:
     script = _load_build().LINUX_LAUNCHER_SCRIPT
     block = script[script.index("if [ -f"):script.index("\nfi\n") + 4]
     assert "while" in block and 'exec "$here/sailwind-mod-sync"' in block
+
+
+def test_check_runtime_deps_fails_without_py7zr(monkeypatch) -> None:
+    import builtins
+
+    build = _load_build()
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "py7zr":
+            raise ImportError("No module named 'py7zr'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(SystemExit, match="py7zr"):
+        build._check_runtime_deps()

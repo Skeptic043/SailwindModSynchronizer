@@ -1414,3 +1414,27 @@ def test_defer_from_menu_is_pack_specific_and_survives_reload(window, manager, m
     choose("Resume updates")
     assert update_enabled()
     assert view.updatable_guids() == [guid]
+
+
+def test_enable_mod_checks_dependencies_off_ui_thread(window, manager, monkeypatch):
+    import threading
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan
+
+    app, window = window
+    pack_id = window.current_pack_id()
+    guid = "example.worker-enable"
+    add_mod(manager, manager.packs.get(pack_id), guid, enabled=False)
+    window._reload_views()
+
+    ui_thread = threading.current_thread()
+    seen_threads: list[threading.Thread] = []
+
+    def fake_plan(pid, mod_guid, key):
+        seen_threads.append(threading.current_thread())
+        return DependencyPlan(mod_guid)
+
+    monkeypatch.setattr(manager, "dependency_plan", fake_plan)
+    window._toggle_mod(guid, True)
+    wait_for_changes(app, window)
+    assert seen_threads and all(thread is not ui_thread for thread in seen_threads)
+    assert manager.packs.get(pack_id).find_mod(guid).enabled

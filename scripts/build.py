@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"Missing icon PNG: {PNG_ICON}")
 
     _ensure_build_deps()
+    _check_runtime_deps()
     write_ico(PNG_ICON, ICO_ICON)
     if os.name != "nt":
         return _main_linux(args)
@@ -257,6 +258,16 @@ def _ensure_build_deps() -> None:
         subprocess.check_call(
             [sys.executable, "-m", "pip", "install", "pyinstaller>=6.0", "pillow>=10.0"]
         )
+
+
+def _check_runtime_deps() -> None:
+    try:
+        import py7zr  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "py7zr is missing from this Python environment; .7z imports would fail in the build. "
+            "Install project dependencies (for example: pip install \"py7zr>=1.1\")."
+        ) from exc
 
 
 def write_ico(png_path: Path, ico_path: Path) -> Path:
