@@ -4,9 +4,10 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QSizePolicy,
+    QStyledItemDelegate,
     QTableWidget,
     QToolButton,
     QVBoxLayout,
@@ -25,6 +27,7 @@ from sailwind_mod_sync.catalog.custom import same_repo
 from sailwind_mod_sync.catalog.github import repo_page_url, repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
+from sailwind_mod_sync.ui.appearance import apply_view_contrast, refresh_table_row_heights
 from sailwind_mod_sync.ui.links import open_web_url
 from sailwind_mod_sync.ui.tables import (
     ColumnLayout,
@@ -68,6 +71,15 @@ class _Row:
     @property
     def can_update(self) -> bool:
         return bool(self.target and not self.pin.deferral(self.target))
+
+
+class _NameDelegate(QStyledItemDelegate):
+    """Leaves the name to the bundle panel in rows that have one; the item keeps it for sorting and filtering."""
+
+    def initStyleOption(self, option, index) -> None:  # noqa: N802
+        super().initStyleOption(option, index)
+        if self.parent().indexWidget(index) is not None:
+            option.text = ""
 
 
 class PackView(QWidget):
@@ -136,6 +148,9 @@ class PackView(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
         self.table.model().layoutChanged.connect(self._apply_filter)
+        self.table.installEventFilter(self)
+        self.table.setItemDelegateForColumn(1, _NameDelegate(self.table))
+        self.table.itemSelectionChanged.connect(self._color_bundles)
         self._row_state: dict[str, _Row] = {}
 
         header = QHBoxLayout()
@@ -342,15 +357,15 @@ class PackView(QWidget):
                 continue
             name = self.table.item(row, 1).text()
             panel = QWidget()
-            panel.setAutoFillBackground(True)
-            panel.setBackgroundRole(QPalette.ColorRole.Base)
             layout = QVBoxLayout(panel)
             layout.setContentsMargins(2, 0, 0, 0)
             layout.setSpacing(0)
             parent = QToolButton()
             parent.setAutoRaise(True)
             parent.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            parent.setCheckable(True)
+            parent.setCheckable(False)
+            parent.setStyleSheet("QToolButton { border: none; background: transparent; text-align: left; }")
+            parent.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             parent.setText(f"{name}  ({len(plugins)} included)".replace("&", "&&"))
             parent.clicked.connect(lambda _, g=guid: self._toggle_bundle(g))
             layout.addWidget(parent)
@@ -358,12 +373,42 @@ class PackView(QWidget):
                 child = QPushButton(f"    ↳ {plugin.name}  {plugin.version}".replace("&", "&&"))
                 child.hide()
                 child.setFlat(True)
-                child.setStyleSheet("text-align: left")
+                child.setStyleSheet("QPushButton { text-align: left; border: none; background: transparent; padding: 1px 0px; }")
                 child.setToolTip(f"{plugin.guid} · Bundled with {name}. Managed with the parent mod.")
                 child.clicked.connect(lambda _, g=guid, p=plugin: self.bundled_details_requested.emit(g, p))
                 layout.addWidget(child)
             self._enable_row_context_menu(parent, guid)
             self.table.setCellWidget(row, 1, panel)
+        self._color_bundles()
+        self._apply_filter()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.table and event.type() == QEvent.Type.FontChange and self._expanded:
+            self._apply_filter()
+        elif watched is self.table and event.type() == QEvent.Type.PaletteChange:
+            self._color_bundles()
+        return super().eventFilter(watched, event)
+
+    def _color_bundles(self) -> None:
+        """Give bundle panels the text color of the row behind them."""
+        source, selection = self.table.palette(), self.table.selectionModel()
+        for guid in self._bundles:
+            row = self._row_for_guid(guid)
+            panel = self.table.cellWidget(row, 1)
+            if panel is None:
+                continue
+            selected = selection.isRowSelected(row)
+            role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
+            # Set on each button, since ones with a stylesheet don't take the panel's palette.
+            for button in panel.findChildren(QAbstractButton):
+                palette = button.palette()
+                for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+                    palette.setColor(group, QPalette.ColorRole.ButtonText, source.color(group, role))
+                button.setPalette(palette)
+
+    def apply_appearance(self, contrast_mode: str, text_scale: int) -> None:
+        apply_view_contrast(self.table, contrast_mode)
+        refresh_table_row_heights(self.table, text_scale)
         self._apply_filter()
 
     def _toggle_bundle(self, guid: str) -> None:
@@ -389,15 +434,14 @@ class PackView(QWidget):
                 layout = panel.layout()
                 arrow = Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
                 toggle = layout.itemAt(0).widget()
-                toggle.setChecked(expanded)
                 toggle.setArrowType(arrow)
                 toggle.setToolTip("Collapse included plugins" if expanded else "Expand included plugins")
-                height = self.table.verticalHeader().defaultSectionSize()
+                height = max(self.table.verticalHeader().defaultSectionSize(), toggle.sizeHint().height() + 4)
                 for index in range(1, layout.count()):
                     child = layout.itemAt(index).widget()
                     child.setVisible(expanded)
                     if expanded:
-                        height += child.sizeHint().height()
+                        height += child.sizeHint().height() + 2
                 self.table.setRowHeight(row, height)
                 matches = matches or child_hit
             else:
@@ -677,12 +721,12 @@ class PackView(QWidget):
         menu = QMenu(self)
         page = repo_page_url(repo)
         if page:
-            label = "Open GitLab in Browser" if "gitlab.com" in page.lower() else "Open GitHub in Browser"
+            label = "Open GitLab in browser" if "gitlab.com" in page.lower() else "Open GitHub in browser"
             open_repo = menu.addAction(label)
             open_repo.setToolTip(page)
             open_repo.triggered.connect(lambda _=False, url=page: open_web_url(url, self))
         else:
-            add_repo = menu.addAction("Add Repository")
+            add_repo = menu.addAction("Add repository")
             add_repo.setEnabled(editable)
             add_repo.triggered.connect(lambda _=False, value=guid: self.find_repo_requested.emit(value))
         if in_catalog:

@@ -10,7 +10,7 @@ import threading
 import time
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -39,6 +39,7 @@ from shiboken6 import isValid
 from sailwind_mod_sync.catalog.custom import same_repo, source_key
 from sailwind_mod_sync.catalog.github import GitHubDownloadError, repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
+from sailwind_mod_sync.config import DEFAULT_TEXT_SCALE, TEXT_SCALES
 from sailwind_mod_sync.constants import APP_NAME, APP_REPO, APP_VERSION, CATALOG_REFRESH_HOURS, RAR_HELP_URL, REPLACED_FOLDERS_DIR
 from sailwind_mod_sync.game.backup import BackupError, inspect_bepinex_zip
 from sailwind_mod_sync.game.proton import (
@@ -60,6 +61,14 @@ from sailwind_mod_sync.packs.modpack import BulkRollbackError
 from sailwind_mod_sync.packs.plugin_files import FileConflict
 from sailwind_mod_sync.packs.share import DISCORD_MESSAGE_LIMIT, parse_share_text
 from sailwind_mod_sync.readme import fetch_readme_page
+from sailwind_mod_sync.ui.appearance import (
+    CONTRAST_OPTIONS,
+    apply_appearance,
+    apply_view_contrast,
+    current_text_scale,
+    step_text_scale,
+    text_scale_label,
+)
 from sailwind_mod_sync.ui.associate_dialog import AssociateCatalogDialog, AssociateTarget
 from sailwind_mod_sync.ui.catalog_view import CatalogView, shares_package_folder
 from sailwind_mod_sync.ui.config_view import ConfigView, file_guid
@@ -82,7 +91,12 @@ from sailwind_mod_sync.ui.missing_mods_dialog import MissingModsWarningDialog
 from sailwind_mod_sync.ui.pack_view import PackView
 from sailwind_mod_sync.ui.primary_plugin_dialog import ask_primary_plugin
 from sailwind_mod_sync.ui.progress_dialog import BusyDialog
-from sailwind_mod_sync.ui.readme_panel import ReadmePanel, panel_toggle_button, pin_panel_button
+from sailwind_mod_sync.ui.readme_panel import (
+    ReadmePanel,
+    panel_toggle_button,
+    pin_panel_button,
+    scale_panel_button,
+)
 from sailwind_mod_sync.ui.repo_dialog import RepoUrlDialog
 from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
 from sailwind_mod_sync.ui.tray import GameExitWatcher, tray_available
@@ -327,6 +341,8 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.install_button)
 
         self.pack_view = PackView()
+        self.pack_view.update_all.setStyleSheet("QPushButton { padding: 1px 8px; margin-right: 2px; margin-bottom: 1px; }")
+        self.statusBar().insertPermanentWidget(1, self.pack_view.update_all)
         self.catalog_view = CatalogView()
         self.config_view = ConfigView()
         self.config_view.message.connect(self.statusBar().showMessage)
@@ -406,7 +422,7 @@ class MainWindow(QMainWindow):
         import_game_action = file_menu.addAction("Import game plugins")
         import_game_action.setStatusTip("Create a ModPack from plugins currently in the game BepInEx folder")
         import_game_action.triggered.connect(self._import_game_plugins)
-        self.export_logs_action = file_menu.addAction("Export Logs…")
+        self.export_logs_action = file_menu.addAction("Export logs…")
         self.export_logs_action.setStatusTip("Save available BepInEx, Unity Player and manager logs as a ZIP")
         self.export_logs_action.triggered.connect(self._export_logs)
         file_menu.addSeparator()
@@ -414,14 +430,45 @@ class MainWindow(QMainWindow):
         quit_action.setShortcut("Ctrl+Q")
         quit_action.triggered.connect(self._quit)
         view_menu = self.menuBar().addMenu("View")
-        readme_action = view_menu.addAction("README panel")
-        readme_action.setCheckable(True)
-        readme_action.toggled.connect(self.readme_toggle.setChecked)
-        self.readme_toggle.toggled.connect(readme_action.setChecked)
+        self._readme_action = view_menu.addAction("README panel")
+        self._readme_action.setCheckable(True)
+        self._readme_action.toggled.connect(self.readme_toggle.setChecked)
+        self.readme_toggle.toggled.connect(self._readme_action.setChecked)
         columns_menu = view_menu.addMenu("Columns")
         for title, view in (("Pack", self.pack_view), ("Catalog", self.catalog_view)):
             submenu = columns_menu.addMenu(title)
             submenu.aboutToShow.connect(lambda menu=submenu, layout=view.columns: (menu.clear(), layout.fill_menu(menu)))
+        view_menu.addSeparator()
+        text_size_menu = view_menu.addMenu("Text size")
+        self._text_scale_actions = {}
+        text_scale_group = QActionGroup(self)
+        text_scale_group.setExclusive(True)
+        for scale in TEXT_SCALES:
+            action = text_size_menu.addAction(text_scale_label(scale))
+            action.setCheckable(True)
+            action.triggered.connect(lambda _checked=False, value=scale: self._set_text_scale(value))
+            text_scale_group.addAction(action)
+            self._text_scale_actions[scale] = action
+        text_size_menu.addSeparator()
+        self._larger_text_action = text_size_menu.addAction("Larger")
+        self._larger_text_action.setShortcuts([QKeySequence.StandardKey.ZoomIn, QKeySequence("Ctrl+=")])
+        self._larger_text_action.triggered.connect(lambda: self._step_text_scale(1))
+        self._smaller_text_action = text_size_menu.addAction("Smaller")
+        self._smaller_text_action.setShortcut(QKeySequence.StandardKey.ZoomOut)
+        self._smaller_text_action.triggered.connect(lambda: self._step_text_scale(-1))
+        self._reset_text_action = text_size_menu.addAction("Reset size")
+        self._reset_text_action.setShortcut("Ctrl+0")
+        self._reset_text_action.triggered.connect(lambda: self._set_text_scale(DEFAULT_TEXT_SCALE))
+        contrast_menu = view_menu.addMenu("Contrast")
+        self._contrast_actions = {}
+        contrast_group = QActionGroup(self)
+        contrast_group.setExclusive(True)
+        for mode, label in CONTRAST_OPTIONS:
+            action = contrast_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _checked=False, value=mode: self._set_contrast_mode(value))
+            contrast_group.addAction(action)
+            self._contrast_actions[mode] = action
         backup_menu = self.menuBar().addMenu("Backup")
         self.backup_action = backup_menu.addAction("Backup BepInEx")
         self.backup_action.setStatusTip(
@@ -449,28 +496,29 @@ class MainWindow(QMainWindow):
         scan_action = downloads_menu.addAction("Check for mod updates")
         scan_action.setStatusTip("Check GitHub and GitLab for newer catalog versions")
         scan_action.triggered.connect(self._scan_updates)
-        self.dependencies_action = downloads_menu.addAction("Check Dependencies")
+        downloads_menu.addSeparator()
+        self.dependencies_action = downloads_menu.addAction("Check dependencies")
         self.dependencies_action.triggered.connect(self._check_dependencies)
-        self.pack_history_action = downloads_menu.addAction("Pack Event History")
+        self.pack_history_action = downloads_menu.addAction("Pack event history")
         self.pack_history_action.triggered.connect(self._show_pack_history)
         downloads_menu.addSeparator()
         open_appdata = downloads_menu.addAction("Open AppData")
         open_appdata.setStatusTip("Open the Sailwind Mod Synchronizer data folder in File Explorer")
         open_appdata.triggered.connect(self._open_appdata)
-        self.open_profile_plugins_action = downloads_menu.addAction("Open Plugins Folder")
+        self.open_profile_plugins_action = downloads_menu.addAction("Open plugins folder")
         self.open_profile_plugins_action.triggered.connect(self._open_profile_plugins)
         self.open_profile_plugins_action.setStatusTip("Open the selected ModPack's BepInEx plugins folder")
-        self.open_profile_config_action = downloads_menu.addAction("Open Config Folder")
+        self.open_profile_config_action = downloads_menu.addAction("Open config folder")
         self.open_profile_config_action.triggered.connect(self._open_profile_config)
         self.open_profile_config_action.setStatusTip("Open the selected ModPack's BepInEx config folder")
-        self.open_profile_log_action = downloads_menu.addAction("Open Latest Log")
+        self.open_profile_log_action = downloads_menu.addAction("Open latest log")
         self.open_profile_log_action.triggered.connect(self._open_profile_log)
         self.open_profile_log_action.setStatusTip("Open the selected ModPack's BepInEx log in your default application")
         self._profile_open_actions = [
             self.open_profile_plugins_action, self.open_profile_config_action, self.open_profile_log_action,
         ]
         downloads_menu.addSeparator()
-        hidden_mods = downloads_menu.addAction("Hidden Mods")
+        hidden_mods = downloads_menu.addAction("Hidden mods")
         hidden_mods.setStatusTip("Show catalog mods you hid, and unhide them")
         hidden_mods.triggered.connect(self._manage_hidden_mods)
         downloads_menu.addSeparator()
@@ -483,9 +531,11 @@ class MainWindow(QMainWindow):
         changelog = help_menu.addAction("Change log")
         changelog.setStatusTip("See what changed in each version")
         changelog.triggered.connect(self._show_changelog)
+        help_menu.addSeparator()
         test_splash = help_menu.addAction("Test splash screen")
         test_splash.setStatusTip("Show the Play splash without launching Sailwind")
         test_splash.triggered.connect(self._test_splash)
+        help_menu.addSeparator()
         about = help_menu.addAction("About")
         about.triggered.connect(self._about)
         self._bulk_actions = [
@@ -533,6 +583,7 @@ class MainWindow(QMainWindow):
         self._periodic_checks.timeout.connect(self._run_periodic_checks)
         self._periodic_checks.start()
         self._apply_tray_setting()
+        self._apply_appearance()
 
     def current_pack_id(self) -> str | None:
         item = self.pack_list.currentItem()
@@ -907,9 +958,77 @@ class MainWindow(QMainWindow):
             except OSError as exc:
                 QMessageBox.warning(self, "Start when I sign in", f"Could not change the startup setting: {exc}")
             self.manager.reload_http()
+            self._apply_appearance()
             self._reload_views()
             self._apply_tray_setting()
             self.readme_panel.refresh()
+
+    def _set_text_scale(self, scale: int) -> None:
+        if self.manager.config.text_scale == scale:
+            return
+        self.manager.config.text_scale = scale
+        self.manager.save_config()
+        self._apply_appearance()
+
+    def _step_text_scale(self, delta: int) -> None:
+        target = step_text_scale(self.manager.config.text_scale, delta)
+        self._set_text_scale(target)
+
+    def _set_contrast_mode(self, mode: str) -> None:
+        if self.manager.config.contrast_mode == mode:
+            return
+        self.manager.config.contrast_mode = mode
+        self.manager.save_config()
+        self._apply_appearance()
+
+    def _apply_appearance(self) -> None:
+        app = QApplication.instance()
+        scale, mode = self.manager.config.text_scale, self.manager.config.contrast_mode
+        resized = False
+        if isinstance(app, QApplication):
+            resized = current_text_scale(app) != scale
+            scale, mode = apply_appearance(app, scale, mode)
+            self.manager.config.text_scale = scale
+            self.manager.config.contrast_mode = mode
+        for value, action in self._text_scale_actions.items():
+            action.setChecked(value == scale)
+        self._larger_text_action.setEnabled(scale < TEXT_SCALES[-1])
+        self._smaller_text_action.setEnabled(scale > TEXT_SCALES[0])
+        self._reset_text_action.setEnabled(scale != DEFAULT_TEXT_SCALE)
+        for value, action in self._contrast_actions.items():
+            action.setChecked(value == mode)
+        apply_view_contrast(self.pack_list, mode)
+        self.play_button.setMinimumHeight(int(round(48 * (scale / 100.0))))
+        self.pack_view.apply_appearance(mode, scale)
+        self.catalog_view.apply_appearance(mode, scale)
+        self.library_view.apply_appearance(mode, scale)
+        self.config_view.apply_appearance(mode)
+        toggle_size = self.readme_panel.apply_appearance(scale)
+        scale_panel_button(self.readme_toggle, scale, match_height=toggle_size)
+        if resized:
+            self._fit_readme()
+
+    def _fit_readme(self) -> None:
+        """Close the README when larger text leaves it no room beside the tabs, and reopen it when it fits."""
+        if self.readme_panel.expand_button.isChecked():
+            return
+        was_shown = self.readme_toggle.isChecked()
+        self.setUpdatesEnabled(False)
+        try:
+            # Widths stay at the old text size until the layouts settle. Hide the README first, so settling
+            # them can't widen the window to make room for it.
+            self.readme_panel.hide()
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            show = self.manager.config.show_readme and self._readme_fits()
+            self.readme_toggle.blockSignals(True)
+            self.readme_toggle.setChecked(show)
+            self.readme_toggle.blockSignals(False)
+            self._readme_action.setChecked(show)
+            self.readme_panel.setVisible(show)
+        finally:
+            self.setUpdatesEnabled(True)
+        if show and not was_shown:
+            self._sync_readme()
 
     def _readme_fits(self) -> bool:
         """True when the screen has room for the README panel beside the Pack and Catalog tabs."""
@@ -2370,7 +2489,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Not in catalog",
-                f"{guid} is not in the catalog. Use Add Repository to link it to a GitHub repository.",
+                f"{guid} is not in the catalog. Use Add repository to link it to a GitHub repository.",
             )
             return
         self.manager.unhide_catalog_mod(catalog_entry.primary_guid)
@@ -2385,7 +2504,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Not in catalog",
-            f"{guid} is not in the catalog. Use Add Repository to link it to a GitHub repository.",
+            f"{guid} is not in the catalog. Use Add repository to link it to a GitHub repository.",
         )
 
     def _view_bundle(self, guid: str) -> None:
@@ -3184,13 +3303,13 @@ class MainWindow(QMainWindow):
         self._library_view_dirty = False
 
     def _open_profile_plugins(self) -> None:
-        self._open_profile_path("plugins", "Open Plugins Folder", "plugin folder")
+        self._open_profile_path("plugins", "Open plugins folder", "plugin folder")
 
     def _open_profile_config(self) -> None:
-        self._open_profile_path("config", "Open Config Folder", "config folder")
+        self._open_profile_path("config", "Open config folder", "config folder")
 
     def _open_profile_log(self) -> None:
-        self._open_profile_path("LogOutput.log", "Open Latest Log", "BepInEx log", file=True)
+        self._open_profile_path("LogOutput.log", "Open latest log", "BepInEx log", file=True)
 
     @_unless_bulk_running
     def _export_logs(self) -> None:
@@ -3198,7 +3317,7 @@ class MainWindow(QMainWindow):
         if not pack_id:
             return
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export Logs ZIP", f"Sailwind-logs-{datetime.now():%Y%m%d-%H%M%S}.zip", "ZIP files (*.zip)"
+            self, "Export logs", f"Sailwind-logs-{datetime.now():%Y%m%d-%H%M%S}.zip", "ZIP files (*.zip)"
         )
         if not filename:
             return

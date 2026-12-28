@@ -3,11 +3,16 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QIcon, QPainter, QPalette, QPen, QPixmap, QTextDocument
+from PySide6.QtGui import QFontMetrics, QIcon, QPainter, QPalette, QPen, QPixmap, QTextDocument
 from PySide6.QtWidgets import (
+    QApplication,
+    QBoxLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSpacerItem,
+    QStyle,
+    QStyleOptionToolButton,
     QTabWidget,
     QTextBrowser,
     QToolButton,
@@ -25,6 +30,7 @@ RESIZE_DELAY_MS = 150
 # Room left beside the text for the document margin and the vertical scroll bar.
 IMAGE_SIDE_ROOM = 40
 PANEL_BUTTON_SIZE = 23
+PANEL_ICON_SIZE = 16
 # Gap between the panel button and the window's right edge.
 CORNER_MARGIN = 6
 
@@ -40,7 +46,7 @@ def panel_toggle_button() -> QToolButton:
     button.setCheckable(True)
     button.setToolTip("Show/hide panel")
     button.setAccessibleName("Show/hide panel")
-    button.setIconSize(QSize(16, 16))
+    button.setIconSize(QSize(PANEL_ICON_SIZE, PANEL_ICON_SIZE))
     button.setFixedSize(QSize(PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE))
     button.setIcon(_side_panel_icon(button.palette().color(QPalette.ColorRole.ButtonText)))
     return button
@@ -53,17 +59,50 @@ def pin_panel_button(button: QToolButton, host: QWidget, tabs: QTabWidget) -> No
     room.setFixedSize(PANEL_BUTTON_SIZE + CORNER_MARGIN, 1)
     tabs.setCornerWidget(room, Qt.Corner.TopRightCorner)
     button.setParent(host)
-    _CornerPin(button, host, tabs.tabBar())
+    _CornerPin(button, host, tabs.tabBar(), room)
+
+
+def _tool_button_height(button: QToolButton) -> int:
+    app = QApplication.instance()
+    font = app.font() if isinstance(app, QApplication) else button.font()
+    metrics = QFontMetrics(font)
+    opt = QStyleOptionToolButton()
+    opt.initFrom(button)
+    opt.fontMetrics = metrics
+    opt.text = button.text() or "Expand"
+    return button.style().sizeFromContents(
+        QStyle.ContentsType.CT_ToolButton, opt, metrics.size(0, opt.text), button
+    ).height()
+
+
+def scale_panel_button(button: QToolButton, scale: int, *, match_height: int | None = None) -> None:
+    """Scale the pinned README toggle button and its tab-bar corner spacer."""
+    factor = max(1.0, scale / 100.0)
+    if match_height is not None and match_height > 0:
+        size = max(PANEL_BUTTON_SIZE, match_height)
+    else:
+        size = int(round(PANEL_BUTTON_SIZE * factor))
+    icon_size = max(12, int(round(size * (PANEL_ICON_SIZE / PANEL_BUTTON_SIZE))))
+    button.setFixedSize(size, size)
+    button.setIconSize(QSize(icon_size, icon_size))
+    pin = button.findChild(_CornerPin)
+    if pin is not None:
+        pin.set_button_size(size)
 
 
 class _CornerPin(QObject):
-    def __init__(self, button: QToolButton, host: QWidget, tab_bar: QWidget) -> None:
+    def __init__(self, button: QToolButton, host: QWidget, tab_bar: QWidget, room: QWidget) -> None:
         super().__init__(button)
         self._button = button
         self._host = host
         self._tab_bar = tab_bar
+        self._room = room
         host.installEventFilter(self)
         tab_bar.installEventFilter(self)
+
+    def set_button_size(self, size: int) -> None:
+        self._room.setFixedSize(size + CORNER_MARGIN, 1)
+        self._place()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
@@ -79,18 +118,18 @@ class _CornerPin(QObject):
 
 
 def _side_panel_icon(color) -> QIcon:
-    size = 32
+    size = 64
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     pen = QPen(color)
-    pen.setWidthF(2.5)
+    pen.setWidthF(5.0)
     painter.setPen(pen)
-    frame = QRectF(3, 5, size - 6, size - 10)
-    painter.drawRoundedRect(frame, 3, 3)
+    frame = QRectF(6, 10, size - 12, size - 20)
+    painter.drawRoundedRect(frame, 6, 6)
     side = QRectF(frame.right() - frame.width() * 0.38, frame.top(), frame.width() * 0.38, frame.height())
-    painter.fillRect(side.adjusted(0, 1.25, -1.25, -1.25), color)
+    painter.fillRect(side.adjusted(0, 2.5, -2.5, -2.5), color)
     painter.drawLine(side.topLeft(), side.bottomLeft())
     painter.end()
     return QIcon(pixmap)
@@ -130,11 +169,12 @@ class ReadmePanel(QWidget):
         self.expand_button.toggled.connect(
             lambda expanded: self.expand_button.setText("Collapse" if expanded else "Expand")
         )
-        header = QHBoxLayout()
-        header.addWidget(self.title, 1)
-        header.addWidget(self.expand_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._header = QHBoxLayout()
+        self._header.addWidget(self.title, 1)
+        self._header.addWidget(self.expand_button, 0, Qt.AlignmentFlag.AlignVCenter)
         # Room for the panel button, which sits over this corner.
-        header.addSpacing(PANEL_BUTTON_SIZE + CORNER_MARGIN)
+        self._corner_spacer = QSpacerItem(PANEL_BUTTON_SIZE + CORNER_MARGIN, 1)
+        self._header.addSpacerItem(self._corner_spacer)
 
         self.token_row = QWidget()
         create = QPushButton("Create token")
@@ -146,6 +186,7 @@ class ReadmePanel(QWidget):
         token_layout.addWidget(create)
         token_layout.addWidget(settings)
         token_layout.addStretch()
+        self._token_buttons = (create, settings)
         self.token_row.hide()
 
         self.browser = QTextBrowser()
@@ -154,7 +195,7 @@ class ReadmePanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(header)
+        layout.addLayout(self._header)
         layout.addWidget(self.token_row)
         layout.addWidget(self.browser, 1)
 
@@ -167,6 +208,22 @@ class ReadmePanel(QWidget):
         self._resize_timer.setInterval(RESIZE_DELAY_MS)
         self._resize_timer.timeout.connect(self._rerender)
         self._show_message("Select a mod to see its README.")
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "_corner_spacer"):
+            self._sync_header_size()
+            self._fit_token_buttons()
+
+    def _sync_header_size(self) -> int:
+        size = max(PANEL_BUTTON_SIZE, _tool_button_height(self.expand_button))
+        self.title.setMinimumHeight(size + 2)
+        self._corner_spacer.changeSize(size + CORNER_MARGIN, 1)
+        self._header.invalidate()
+        return size
+
+    def apply_appearance(self, text_scale: int) -> int:
+        return self._sync_header_size()
 
     def show_mod(self, name: str, repo: str) -> None:
         if (name, repo) == (self._name, self._repo):
@@ -256,8 +313,17 @@ class ReadmePanel(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._fit_token_buttons()
         if self._shown_repo and abs(self._available_width() - self._shown_width) > 8:
             self._resize_timer.start()
+
+    def _fit_token_buttons(self) -> None:
+        """Stack the token buttons when they don't fit side by side."""
+        layout = self.token_row.layout()
+        needed = sum(button.sizeHint().width() for button in self._token_buttons) + layout.spacing()
+        layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if needed <= self.width() else QBoxLayout.Direction.TopToBottom
+        )
 
     def _open_link(self, url: QUrl) -> None:
         if url.isRelative() and url.hasFragment():

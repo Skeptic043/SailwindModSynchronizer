@@ -94,7 +94,7 @@ def ask_dependencies(
     if plan.departing and plan.missing:
         actionable = False
     lines = dependency_lines(plan, display_name)
-    box = QMessageBox(QMessageBox.Icon.Question, "Check Dependencies", "", QMessageBox.StandardButton.NoButton, parent)
+    box = QMessageBox(QMessageBox.Icon.Question, "Check dependencies", "", QMessageBox.StandardButton.NoButton, parent)
     box.setTextFormat(Qt.TextFormat.PlainText)
     text = name + "\n\n" + "\n".join(lines[:12])
     if len(lines) > 12:
@@ -116,7 +116,7 @@ def ask_dependencies(
             box.setInformativeText(f"{owner} includes the newer version.")
         box.setText(message + "\n\nDisable standalone?")
     elif plan.problems:
-        box.setInformativeText("After making changes, run Tools → Check Dependencies again.")
+        box.setInformativeText("After making changes, run Tools → Check dependencies again.")
     elif plan.fetch:
         box.setInformativeText("Download to the library for inspection? Review again before changing the pack.")
     elif plan.missing:

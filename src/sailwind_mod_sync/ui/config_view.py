@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from sailwind_mod_sync.game.wait_window import game_process_running
 from sailwind_mod_sync.packs.config_files import ConfigFile, Setting, read_configs, without_leftovers, write_values
+from sailwind_mod_sync.ui.appearance import apply_view_contrast
 
 ROWS_PER_PAGE = 30
 GAME_POLL_MS = 2000
@@ -192,7 +193,7 @@ class SettingRow(QFrame):
         self.problem = QLabel(self)
         self.problem.setTextFormat(Qt.TextFormat.PlainText)
         self.problem.setWordWrap(True)
-        self.problem.setStyleSheet("color: #d32f2f;")
+        self._style_problem()
         self.problem.hide()
         words.addWidget(self.problem)
 
@@ -256,6 +257,15 @@ class SettingRow(QFrame):
         self._show_state()
         self.changed.emit(self.setting, self._value)
 
+    def _style_problem(self) -> None:
+        light = self.palette().color(QPalette.ColorRole.Window).lightness() > 128
+        self.problem.setStyleSheet(f"color: {'#b71c1c' if light else '#ff7a7a'};")
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._style_problem()
+
     def _show_state(self) -> None:
         edited = not self.setting.same(self._value, self.setting.value)
         font = self.name.font()
@@ -276,16 +286,28 @@ class _Title(QLabel):
 
     def __init__(self, scale: float) -> None:
         super().__init__()
+        self._scale = scale
         self.name = ""
         self._can_fold = False
         self._double_click = False
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(True)
+        self.apply_font()
+        self.keep_colors()
+
+    def apply_font(self) -> None:
+        base = QApplication.font()
+        point_size = base.pointSizeF()
+        if point_size <= 0:
+            return
         font = self.font()
-        font.setPointSizeF(font.pointSizeF() * scale)
+        target = round(point_size * self._scale, 2)
+        if abs(font.pointSizeF() - target) <= 0.01 and font.bold() and font.family() == base.family():
+            return
+        font.setFamily(base.family())
+        font.setPointSizeF(target)
         font.setBold(True)
         self.setFont(font)
-        self.keep_colors()
 
     def show_name(self, name: str, *, folded: bool | None) -> None:
         """Show ``name``, with an arrow unless ``folded`` is None."""
@@ -477,11 +499,20 @@ class ConfigView(QWidget):
         self._poll.start()
         self.refresh()
 
+    def apply_appearance(self, contrast_mode: str) -> None:
+        apply_view_contrast(self.mods, contrast_mode)
+        for title in self.findChildren(_Title):
+            title.apply_font()
+            title.keep_colors()
+
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange:
             for title in self.findChildren(_Title):
                 title.keep_colors()
+        elif event.type() == QEvent.Type.FontChange:
+            for title in self.findChildren(_Title):
+                title.apply_font()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         super().hideEvent(event)

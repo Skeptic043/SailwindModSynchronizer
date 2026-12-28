@@ -7,6 +7,11 @@ from dataclasses import asdict, dataclass, field
 from sailwind_mod_sync.fileutil import atomic_write_json
 from sailwind_mod_sync.paths import AppPaths
 
+TEXT_SCALES = (100, 115, 130, 150, 175, 200)
+DEFAULT_TEXT_SCALE = 100
+CONTRAST_MODES = ("standard", "alternating", "high")
+DEFAULT_CONTRAST_MODE = "standard"
+
 
 @dataclass
 class AppConfig:
@@ -23,6 +28,8 @@ class AppConfig:
     auto_refresh_catalog: bool = True
     use_tray: bool = False
     show_readme: bool = True
+    text_scale: int = DEFAULT_TEXT_SCALE
+    contrast_mode: str = DEFAULT_CONTRAST_MODE
     last_update_check: str = ""
     last_catalog_refresh: str = ""
     skipped_update_version: str = ""
@@ -57,6 +64,8 @@ def load_config(paths: AppPaths) -> AppConfig:
         auto_refresh_catalog=_as_bool(data.get("auto_refresh_catalog"), True),
         use_tray=_as_bool(data.get("use_tray"), False),
         show_readme=_as_bool(data.get("show_readme"), True),
+        text_scale=normalize_text_scale(data.get("text_scale")),
+        contrast_mode=normalize_contrast_mode(data.get("contrast_mode")),
         last_update_check=str(data.get("last_update_check") or ""),
         last_catalog_refresh=str(data.get("last_catalog_refresh") or ""),
         skipped_update_version=str(data.get("skipped_update_version") or ""),
@@ -93,3 +102,22 @@ def _as_bool(value: object, default: bool) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on"}
     return bool(value)
+
+
+def normalize_text_scale(value: object) -> int:
+    if isinstance(value, bool) or value is None:
+        return DEFAULT_TEXT_SCALE
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_TEXT_SCALE
+    if not (number > 0 and number < 1000):
+        return DEFAULT_TEXT_SCALE
+    return min(TEXT_SCALES, key=lambda preset: (abs(preset - number), preset))
+
+
+def normalize_contrast_mode(value: object) -> str:
+    if not isinstance(value, str):
+        return DEFAULT_CONTRAST_MODE
+    text = value.strip().lower()
+    return text if text in CONTRAST_MODES else DEFAULT_CONTRAST_MODE

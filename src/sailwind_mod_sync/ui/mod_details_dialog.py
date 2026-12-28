@@ -78,7 +78,7 @@ class ModDetailsDialog(QDialog):
         form.addRow("Optional", _selectable(_format_mods(details.optional_mods)))
         form.addRow("Incompatible with", _selectable(_format_mods(details.incompatible_mods)))
 
-        self.status = QLabel("" if details.repo else "No repository URL. Use Add Repository, then open details again.")
+        self.status = QLabel("" if details.repo else "No repository URL. Use Add repository, then open details again.")
         self.status.setWordWrap(True)
 
         self.readme = QTextBrowser()

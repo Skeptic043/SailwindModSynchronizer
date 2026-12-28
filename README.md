@@ -12,7 +12,7 @@ Mods come from [ModVersionChecker](https://github.com/bryon82/SailwindModVersion
 
 ## Managing mods
 
-- Pick or create a ModPack on the left, then add mods to it with **Add to pack** on the **Catalog** tab. Right-click a mod and choose **Show Details** for more about it.
+- Pick or create a ModPack on the left, then add mods to it with **Add to pack** on the **Catalog** tab. Right-click a mod and choose **Show details** for more about it.
 - On the **Pack** tab, the check box beside a mod turns it on or off, and the version column allows you to choose a different version to use.
 - **Import Mod DLL/ZIP** adds a mod from a file, for mods that are not on GitHub or GitLab. It also takes `.7z` and `.rar` archives. RAR needs `bsdtar`, which Windows and SteamOS already include; see [Installing mods packed as .rar](docs/rar.md) if yours doesn't.
 - **Copy** and **Paste** share a ModPack as text.
@@ -32,8 +32,8 @@ Settings, the mod library and ModPack folders live in `%LOCALAPPDATA%\SailwindMo
 ## Troubleshooting
 
 - **Windows protected your PC:** the exe is signed, but not yet with a publicly trusted certificate. Click **More info**, then **Run anyway**.
-- **Mods do not load:** **Tools → Open Latest Log** opens the selected pack's BepInEx log, and **Tools → Open Plugins Folder** shows what the pack installed. On Linux, see the [Linux and Steam Deck guide](docs/linux.md).
-- **Reporting a problem:** **File → Export Logs…** saves the selected pack's logs as a ZIP, with personal details removed, to attach to an issue.
+- **Mods do not load:** **Tools → Open latest log** opens the selected pack's BepInEx log, and **Tools → Open plugins folder** shows what the pack installed. On Linux, see the [Linux and Steam Deck guide](docs/linux.md).
+- **Reporting a problem:** **File → Export logs…** saves the selected pack's logs as a ZIP, with personal details removed, to attach to an issue.
 
 ## How it works
 

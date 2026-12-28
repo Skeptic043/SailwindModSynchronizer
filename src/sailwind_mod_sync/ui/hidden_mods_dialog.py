@@ -24,7 +24,7 @@ class HiddenModsDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Hidden Mods")
+        self.setWindowTitle("Hidden mods")
         intro = QLabel(
             "These catalog mods are hidden from the Catalog tab. "
             "Unhide a mod to show it again."

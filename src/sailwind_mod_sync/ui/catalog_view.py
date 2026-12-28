@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -19,6 +19,7 @@ from sailwind_mod_sync.catalog.github import repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
 from sailwind_mod_sync.catalog.release_index import parse_utc
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
+from sailwind_mod_sync.ui.appearance import apply_view_contrast, refresh_table_row_heights
 from sailwind_mod_sync.ui.library_view import format_size
 from sailwind_mod_sync.ui.links import repo_button
 from sailwind_mod_sync.ui.tables import (
@@ -75,7 +76,7 @@ class CatalogView(QWidget):
         ])
         metrics = self.table.fontMetrics()
         pack_width = max(112, metrics.horizontalAdvance("Switch source") + 28)
-        repo_width = max(165, metrics.horizontalAdvance("Open GitHub in Browser") + 28)
+        repo_width = max(165, metrics.horizontalAdvance("Open GitHub in browser") + 28)
         date_width = max(120, metrics.horizontalAdvance("Last updated") + 36)
         size_width = max(84, metrics.horizontalAdvance("999.9 MB") + 28)
         enable_column_resize(self.table, [180, 155, 210, 100, 135, pack_width, repo_width, date_width, size_width])
@@ -96,6 +97,7 @@ class CatalogView(QWidget):
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.installEventFilter(self)
 
         top = QHBoxLayout()
         top.addWidget(self._filter, 1)
@@ -173,10 +175,6 @@ class CatalogView(QWidget):
             and not (hide_in_pack and (_pinned_from_entry(entry, self._pack) is not None
                                        or ((bundle := self._included(entry)) and bundle[3])))
         ]
-        in_pack_bg = _in_pack_row_background(self.table)
-        palette = self.table.palette()
-        revealed_bg = palette.color(QPalette.ColorRole.Highlight)
-        revealed_fg = palette.color(QPalette.ColorRole.HighlightedText)
         self._syncing_table = True
         try:
             with sorting_paused(self.table):
@@ -220,12 +218,23 @@ class CatalogView(QWidget):
                     )
                     self.table.setItem(index, SIZE_COLUMN, size_item)
                     self._set_actions(index, entry)
-                    if key == self._revealed_key:
-                        _paint_row(self.table, index, revealed_bg, revealed_fg)
-                    elif _pinned_from_entry(entry, self._pack) is not None:
-                        _paint_row(self.table, index, in_pack_bg)
+                self._paint_rows()
         finally:
             self._syncing_table = False
+
+    def _paint_rows(self) -> None:
+        """Color the revealed mod's row and the rows of mods in the pack."""
+        in_pack_bg = _in_pack_row_background(self.table)
+        palette = self.table.palette()
+        revealed_bg = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight)
+        revealed_fg = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.HighlightedText)
+        in_pack = {source_key(entry) for entry in self._entries if _pinned_from_entry(entry, self._pack) is not None}
+        for row in range(self.table.rowCount()):
+            key = self.table.item(row, NAME_COLUMN).data(_SOURCE_KEY_ROLE)
+            if key == self._revealed_key:
+                _paint_row(self.table, row, revealed_bg, revealed_fg)
+            elif key in in_pack:
+                _paint_row(self.table, row, in_pack_bg)
 
     def _set_actions(self, row: int, entry: CatalogEntry) -> None:
         label, tip = catalog_pack_button(entry, self._pack, prereleases=self._prereleases)
@@ -249,6 +258,15 @@ class CatalogView(QWidget):
             self._enable_row_context_menu(cell, entry)
             self.table.setItem(row, column, sortable_item(""))
             self.table.setCellWidget(row, column, cell)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.table and event.type() == QEvent.Type.PaletteChange:
+            self._paint_rows()
+        return super().eventFilter(watched, event)
+
+    def apply_appearance(self, contrast_mode: str, text_scale: int) -> None:
+        apply_view_contrast(self.table, contrast_mode)
+        refresh_table_row_heights(self.table, text_scale)
 
     def reveal_mod(self, guid: str, repo: str = "") -> bool:
         target = _entry_for_mod(self._entries, guid, repo)
@@ -354,7 +372,7 @@ class CatalogView(QWidget):
 
     def _menu_for_entry(self, entry: CatalogEntry) -> QMenu:
         menu = QMenu(self)
-        details = menu.addAction("Show Details")
+        details = menu.addAction("Show details")
         details.setToolTip("Open this mod's details, as double-clicking it does")
         details.triggered.connect(
             lambda _=False, value=entry: self.details_requested.emit(value.primary_guid, value.repo)
@@ -371,8 +389,8 @@ class CatalogView(QWidget):
                 lambda _=False, value=entry: self.remove_custom_requested.emit(value.primary_guid, value.repo)
             )
         else:
-            hide = menu.addAction("Hide Mod From Catalog")
-            hide.setToolTip("Hide this source of the mod from the Catalog tab. Restore it from Tools → Hidden Mods.")
+            hide = menu.addAction("Hide mod from Catalog")
+            hide.setToolTip("Hide this source of the mod from the Catalog tab. Restore it from Tools → Hidden mods.")
             hide.triggered.connect(
                 lambda _=False, value=entry: self.hide_requested.emit(value.primary_guid, value.repo)
             )
@@ -462,9 +480,10 @@ def _entry_matches_filter(entry: CatalogEntry, query: str) -> bool:
 
 def _in_pack_row_background(widget: QWidget) -> QColor:
     palette = widget.palette()
-    base = palette.color(QPalette.ColorRole.Base)
-    text = palette.color(QPalette.ColorRole.Text)
-    accent = palette.color(QPalette.ColorRole.Highlight)
+    group = QPalette.ColorGroup.Active
+    base = palette.color(group, QPalette.ColorRole.Base)
+    text = palette.color(group, QPalette.ColorRole.Text)
+    accent = palette.color(group, QPalette.ColorRole.Highlight)
     # Blend towards text as well as the theme accent so even black and white bases change.
     channels = zip(base.getRgb()[:3], text.getRgb()[:3], accent.getRgb()[:3])
     return QColor(*((41 * bg + 6 * fg + 3 * highlight) // 50 for bg, fg, highlight in channels))

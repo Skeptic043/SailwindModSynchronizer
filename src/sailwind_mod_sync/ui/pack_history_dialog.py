@@ -18,6 +18,7 @@ from sailwind_mod_sync.packs.history import (
     format_history_timestamp,
     format_history_version,
 )
+from sailwind_mod_sync.ui.appearance import apply_view_contrast, refresh_table_row_heights
 from sailwind_mod_sync.ui.tables import (
     enable_column_sort,
     sortable_item,
@@ -39,7 +40,7 @@ class PackHistoryDialog(QDialog):
         self._single_mod = bool(mod_name)
         self._entries = list(entries)
         self.setWindowTitle(
-            f"{mod_name} — History ({pack_name})" if self._single_mod else f"{pack_name} — Pack Event History"
+            f"{mod_name} — History ({pack_name})" if self._single_mod else f"{pack_name} — Pack event history"
         )
         self.resize(700, 460) if self._single_mod else self.resize(860, 500)
 
@@ -85,6 +86,8 @@ class PackHistoryDialog(QDialog):
             header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         enable_column_sort(self.table, default_column=0)
         header.setSortIndicator(0, Qt.SortOrder.DescendingOrder)
+        apply_view_contrast(self.table)
+        refresh_table_row_heights(self.table)
         layout.addWidget(self.table, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

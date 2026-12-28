@@ -284,11 +284,11 @@ def test_tools_actions_use_current_pack(window, monkeypatch):
     win._reload_views()
     tools = next(a.menu() for a in win.menuBar().actions() if a.text() == "Tools")
     actions = {a.text(): a for a in tools.actions()}
-    check = actions["Check Dependencies"]
-    history = actions["Pack Event History"]
+    check = actions["Check dependencies"]
+    history = actions["Pack event history"]
     assert not check.isEnabled()
     history.trigger()
-    assert "My Test Pack" in calls[0] and "Pack Event History" in calls[0]
+    assert "My Test Pack" in calls[0] and "Pack event history" in calls[0]
     win.manager.packs.upsert_mod(pack.id, PinnedMod("local", "1.0"))
     win._reload_views()
     check.trigger()
