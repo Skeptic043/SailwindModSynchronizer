@@ -57,3 +57,12 @@ def test_changelog_dialog_renders_markdown() -> None:
     assert "0.1.0" in text
     assert "##" not in text
     dialog.deleteLater()
+
+
+def test_source_has_no_garbled_text() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "src"
+    garbled = [str(path) for path in source.rglob("*.py")
+               if any(mark in path.read_text(encoding="utf-8") for mark in ("\u00c2\u00b7", "\u00e2\u20ac"))]
+    assert garbled == []

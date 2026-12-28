@@ -32,7 +32,7 @@ def dependency_lines(plan: DependencyPlan, display_name: Callable[[str], str]) -
         for r in plan.reasons.get(guid, []):
             minimum = f" ≥ {r.minimum_version}" if r.minimum_version else ""
             lines.append(f"    {display_name(r.owner)} requires {r.guid}{minimum}")
-    return [line for problem in plan.problems for line in problem.splitlines()] + lines
+    return [line for problem in [*plan.notes, *plan.problems] for line in problem.splitlines()] + lines
 
 
 def _joined(names: list[str]) -> str:
@@ -101,7 +101,7 @@ def ask_dependencies(
         text += "\n… See Details for the full list."
         box.setDetailedText("\n".join(lines))
     box.setText(text)
-    single = (len(plan.disable) == 1 and not plan.departing and not plan.problems and not plan.missing
+    single = (len(plan.disable) == 1 and not plan.departing and not plan.problems and not plan.notes and not plan.missing
               and not (plan.download or plan.update or plan.enable or plan.fetch))
     if single:
         plugin = next(iter(plan.disable.values()))
@@ -121,6 +121,10 @@ def ask_dependencies(
         box.setInformativeText("Download to the library for inspection? Review again before changing the pack.")
     elif plan.missing:
         box.setInformativeText("Missing requirements must be supplied manually.")
+    if plan.notes and actionable:
+        box.setInformativeText(" ".join(filter(None, [
+            "The changes don't fix the problems listed first.", box.informativeText(),
+        ])))
     if imported and not actionable:
         box.setDefaultButton(box.addButton("Close", QMessageBox.ButtonRole.RejectRole))
         box.exec()

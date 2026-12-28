@@ -1188,6 +1188,7 @@ class MainWindow(QMainWindow):
             )
         else:
             self.statusBar().showMessage(f"Imported {pack.name}")
+        self._warn_unmatched_folders()
 
         if check:
             self._add_imported_dependencies(pack.id, pack.name, [pin.guid for pin in pack.mods])
@@ -2317,7 +2318,7 @@ class MainWindow(QMainWindow):
                     if item.guid.casefold() == details.guid.casefold():
                         label = self._package_names.get(guid, guid)
                         state = "" if pin.enabled else " (disabled)"
-                        details.included_with.append(f"{label} {pin.version} Â· {item.version}{state}")
+                        details.included_with.append(f"{label} {pin.version} · {item.version}{state}")
         dialog = ModDetailsDialog(details, self, on_history=on_history)
         repo = details.repo
 
@@ -2540,7 +2541,19 @@ class MainWindow(QMainWindow):
 
     def _installed_to_basegame(self, name: str) -> None:
         self._reload_views()
+        self._warn_unmatched_folders()
         self.statusBar().showMessage(f"{name} will load whenever Sailwind starts from Steam")
+
+    def _warn_unmatched_folders(self) -> None:
+        if left := self._unmatched_folders_text():
+            QMessageBox.warning(self, "Mods not prepared", left)
+
+    def _unmatched_folders_text(self) -> str:
+        guids = self.manager.unmatched_folders
+        if not guids:
+            return ""
+        names = ", ".join(self._dependency_name(guid) for guid in guids)
+        return f"{names} may not load, because the saved folder doesn't match the download."
 
     @_unless_bulk_running
     def _uninstall_from_basegame(self) -> None:
@@ -2657,6 +2670,8 @@ class MainWindow(QMainWindow):
         if missing:
             noun = "mod" if len(missing) == 1 else "mods"
             status = f"{status} {len(missing)} {noun} could not be downloaded and will not load."
+        if pack is not None and (left := self._unmatched_folders_text()):
+            status = f"{status} {left}"
         if pack is not None:
             # Play downloads anything missing, so refresh even when every download succeeded.
             self._reload_views()

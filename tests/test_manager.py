@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -2926,28 +2927,273 @@ def test_plugin_cache_persists_across_managers_and_invalidates_on_change(manager
     assert calls == [extracted]
 
 
-def test_bulk_update_rollback_names_failing_mod(manager, tmp_path, monkeypatch):
-    pack = manager.packs.create("BulkRollback")
-    for guid in ("alpha", "beta"):
+def _staged_updates(manager, tmp_path, monkeypatch, *guids, deps=None):
+    """A pack with each mod at 1.0.0, whose 2.0.0 is already downloaded. ``deps`` are those of 2.0.0."""
+    pack = manager.packs.create("Updates")
+    for guid in guids:
         manager.catalog.append(CatalogEntry(name=guid, repo=f"https://github.com/example/{guid}", guids=[guid],
                                             primary_guid=guid, latest_raw="v2.0.0", latest_version="2.0.0",
                                             available=True))
         _dependency_dll(manager, tmp_path, guid, "1.0.0")
         manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
-        _dependency_dll(manager, tmp_path, guid, "2.0.0")
+        _dependency_dll(manager, tmp_path, guid, "2.0.0", (deps or {}).get(guid, ()))
     monkeypatch.setattr(manager, "_cache_release", lambda guid, repo, version, raw, progress: (version, repo))
+    return pack
+
+
+def _fail_install(manager, monkeypatch, broken):
     real_add = manager.add_library_mod_to_pack
 
-    def fail_beta(pack_id, guid, key, **kwargs):
-        if guid == "beta":
+    def add(pack_id, guid, key, **kwargs):
+        if guid == broken:
             raise OSError("disk full")
         return real_add(pack_id, guid, key, **kwargs)
 
-    monkeypatch.setattr(manager, "add_library_mod_to_pack", fail_beta)
+    monkeypatch.setattr(manager, "add_library_mod_to_pack", add)
+
+
+def _versions(manager, pack):
+    return {pin.guid: pin.version for pin in manager.packs.get(pack.id).mods}
+
+
+def test_update_all_keeps_other_updates_when_one_fails(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "alpha", "beta", "gamma")
+    _fail_install(manager, monkeypatch, "beta")
+    updated, failed = manager.update_mods(pack.id, ["alpha", "beta", "gamma"], resolve_dependencies=lambda _p: True)
+    assert [pin.guid for pin in updated] == ["alpha", "gamma"]
+    assert failed == ["beta: disk full"]
+    assert _versions(manager, pack) == {"alpha": "2.0.0", "beta": "1.0.0", "gamma": "2.0.0"}
+    changed = [e.guid for e in manager.pack_history(pack.id) if e.to_version == "2.0.0"]
+    assert sorted(changed) == ["alpha", "gamma"]
+
+
+def test_update_all_holds_back_mods_needing_a_failed_update(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "api", "consumer", "other",
+                           deps={"consumer": (("api", "2.0.0"),)})
+    _fail_install(manager, monkeypatch, "api")
+    updated, failed = manager.update_mods(
+        pack.id, ["api", "consumer", "other"], resolve_dependencies=lambda _p: pytest.fail("Nothing to ask"),
+    )
+    assert [pin.guid for pin in updated] == ["other"]
+    assert failed == ["api: disk full", "consumer: needs an update of api that wasn't installed"]
+    assert _versions(manager, pack) == {"api": "1.0.0", "consumer": "1.0.0", "other": "2.0.0"}
+
+
+def test_update_all_asks_once_and_undoes_dependencies_of_a_failed_update(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "alpha", "beta",
+                           deps={"alpha": (("lib", "1.0.0"),), "beta": (("extra", "1.0.0"),)})
+    for guid in ("lib", "extra"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+    _fail_install(manager, monkeypatch, "beta")
+    asked = []
+    updated, failed = manager.update_mods(
+        pack.id, ["alpha", "beta"], resolve_dependencies=lambda p: asked.append(p) or True,
+    )
+    assert [pin.guid for pin in updated] == ["alpha"] and failed == ["beta: disk full"]
+    assert len(asked) == 1
+    assert _versions(manager, pack) == {"alpha": "2.0.0", "beta": "1.0.0", "lib": "1.0.0"}
+
+
+def test_update_all_failed_dependency_only_stops_mods_needing_it(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "alpha", "beta", deps={"beta": (("lib", "1.0.0"),)})
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _fail_install(manager, monkeypatch, "lib")
     updated, failed = manager.update_mods(pack.id, ["alpha", "beta"], resolve_dependencies=lambda _p: True)
+    assert [pin.guid for pin in updated] == ["alpha"] and failed == ["beta: disk full"]
+    assert _versions(manager, pack) == {"alpha": "2.0.0", "beta": "1.0.0"}
+
+
+def test_update_all_does_not_repeat_file_questions(manager, tmp_path, monkeypatch):
+    from sailwind_mod_sync.packs.plugin_files import FileConflict
+
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "alpha", "beta")
+    real_add, conflict, asked, answers = manager.add_library_mod_to_pack, FileConflict("alpha", "a.json"), [], []
+
+    def add(pack_id, guid, key, *, resolve_conflicts=None, **kwargs):
+        if guid == "beta":
+            raise OSError("disk full")
+        answers.append(set(resolve_conflicts([conflict])))
+        return real_add(pack_id, guid, key, **kwargs)
+
+    monkeypatch.setattr(manager, "add_library_mod_to_pack", add)
+    manager.update_mods(pack.id, ["alpha", "beta"], resolve_dependencies=lambda _p: True,
+                        resolve_conflicts=lambda items: asked.append(items) or set(items))
+    assert asked == [[conflict]] and answers == [{conflict}, {conflict}]
+
+
+def test_unrelated_problems_do_not_block_dependency_fixes(manager, tmp_path):
+    pack = manager.packs.create("Mixed")
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _dependency_dll(manager, tmp_path, "consumer", "1.0.0", (("lib", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "one", "1.0.0", conflicts=("two",))
+    _dependency_dll(manager, tmp_path, "two", "1.0.0")
+    for guid in ("consumer", "one", "two"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    saved = manager.packs.get(pack.id)
+    saved.mods.append(PinnedMod("assets", "1.0.0", plugin_folders=["assets"]))
+    manager.packs.save(saved)
+
+    plan = manager.imported_dependency_plan(pack.id)
+    assert plan.download == ["lib"] and not plan.problems
+    assert any("incompatible" in note for note in plan.notes)
+    assert any(note.startswith("assets ") for note in plan.notes)
+    assert manager.review_dependencies(pack.id, plan, lambda _p: True)
+    assert manager.packs.get(pack.id).find_mod("lib")
+    left = manager.imported_dependency_plan(pack.id)
+    assert left and not left.download
+
+
+def test_fix_for_a_mod_with_a_problem_is_not_offered(manager, tmp_path):
+    pack = manager.packs.create("Tangled")
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _dependency_dll(manager, tmp_path, "one", "1.0.0", (("lib", "1.0.0"),), ("two",))
+    _dependency_dll(manager, tmp_path, "two", "1.0.0")
+    for guid in ("one", "two"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    assert manager.imported_dependency_plan(pack.id).problems
+
+
+def test_update_all_failed_dependency_spares_updates_with_other_dependencies(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "alpha", "beta",
+                           deps={"alpha": (("liba", "1.0.0"),), "beta": (("libb", "1.0.0"),)})
+    for guid in ("liba", "libb"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+    _fail_install(manager, monkeypatch, "liba")
+    updated, failed = manager.update_mods(pack.id, ["alpha", "beta"], resolve_dependencies=lambda _p: True)
+    assert [pin.guid for pin in updated] == ["beta"] and failed == ["alpha: disk full"]
+    assert _versions(manager, pack) == {"alpha": "1.0.0", "beta": "2.0.0", "libb": "1.0.0"}
+
+
+def test_update_all_holds_back_mods_needing_a_failed_download(manager, tmp_path, monkeypatch):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "api", "consumer", deps={"consumer": (("api", "2.0.0"),)})
+    shutil.rmtree(manager.library.mod_dir("api", "2.0.0"))
+
+    def fetch(guid, repo, version, raw, progress):
+        if guid == "api":
+            raise RuntimeError("404")
+        return version, repo
+
+    monkeypatch.setattr(manager, "_cache_release", fetch)
+    updated, failed = manager.update_mods(pack.id, ["api", "consumer"], resolve_dependencies=lambda _p: False)
     assert updated == []
-    assert len(failed) == 1
-    assert "beta" in failed[0] and "disk full" in failed[0]
+    assert failed == ["api: 404", "consumer: needs an update of api that wasn't installed"]
+    assert _versions(manager, pack) == {"api": "1.0.0", "consumer": "1.0.0"}
+
+
+def test_download_approval_is_not_reused_to_change_the_pack():
+    from sailwind_mod_sync.packs.dependencies import DependencyPlan, Release
+
+    inspect = DependencyPlan("P", cached={"a": "1"}, fetch={"b": Release("r", "1")})
+    assert not DependencyPlan("P", cached={"a": "1"}).choices() <= inspect.choices()
+
+
+def test_shared_dependency_is_fixed_when_another_mod_needs_an_impossible_version(manager, tmp_path):
+    pack = manager.packs.create("Shared need")
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _dependency_dll(manager, tmp_path, "x", "1.0.0", (("lib", "1.0.0"),))
+    _dependency_dll(manager, tmp_path, "w", "1.0.0", (("lib", "99.0.0"),))
+    for guid in ("x", "w"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    assert plan.download == ["lib"] and not plan.problems and plan.notes
+
+
+def test_fixes_that_conflict_do_not_block_a_third(manager, tmp_path):
+    pack = manager.packs.create("Rival fixes")
+    _dependency_dll(manager, tmp_path, "liba", "1.0.0", conflicts=("libb",))
+    for guid in ("libb", "libc"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+    for letter in "abc":
+        _dependency_dll(manager, tmp_path, f"m{letter}", "1.0.0", ((f"lib{letter}", "1.0.0"),))
+        manager.add_library_mod_to_pack(pack.id, f"m{letter}", "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id)
+    assert "libc" in plan.download and not {"liba", "libb"} <= set(plan.download)
+    assert not plan.problems and any("incompatible" in note for note in plan.notes)
+
+
+@pytest.mark.parametrize("everything", [True, False])
+def test_dependency_fix_leaves_a_mod_with_unmatched_folders_alone(manager, tmp_path, everything):
+    pack = manager.packs.create("Custom")
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _dependency_dll(manager, tmp_path, "lib", "2.0.0")
+    _dependency_dll(manager, tmp_path, "x", "1.0.0", (("lib", "2.0.0"),))
+    pack.mods = [PinnedMod("lib", "1.0.0", plugin_folders=["Old"]), PinnedMod("x", "1.0.0", plugin_folders=["x"])]
+    manager.packs.save(pack)
+    custom = manager.packs.plugins_dir(pack.id) / "Old" / "custom.dll"
+    custom.parent.mkdir(parents=True)
+    custom.write_bytes(b"mine")
+    plan = manager.imported_dependency_plan(pack.id, None if everything else ["x"])
+    assert any("do not match" in problem for problem in plan.problems)
+    with pytest.raises(ValueError):
+        manager.apply_dependency_plan(pack.id, plan)
+    assert custom.read_bytes() == b"mine"
+
+
+def test_unmatched_folder_shared_with_another_mod_is_left_alone(manager, tmp_path):
+    pack = manager.packs.create("Shared folder")
+    for guid in ("X", "Y"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+    pack.mods = [PinnedMod("X", "1.0.0", plugin_folders=["Old"]), PinnedMod("Y", "1.0.0", plugin_folders=["Y", "Old"])]
+    manager.packs.save(pack)
+    custom = manager.packs.plugins_dir(pack.id) / "Old" / "custom.dll"
+    custom.parent.mkdir(parents=True)
+    custom.write_bytes(b"mine")
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == ["X"]
+    assert custom.read_bytes() == b"mine"
+    assert (manager.packs.plugins_dir(pack.id) / "Y" / "Y.dll").exists()
+
+
+@pytest.mark.parametrize("staged_api", [True, False])
+def test_update_all_keeps_updates_the_installed_version_satisfies(manager, tmp_path, monkeypatch, staged_api):
+    pack = _staged_updates(manager, tmp_path, monkeypatch, "api", "ca", "cb",
+                           deps={"ca": (("api", "1.0.0"),), "cb": (("api", "2.0.0"),)})
+    _fail_install(manager, monkeypatch, "api")
+    updated, failed = manager.update_mods(
+        pack.id, ["api", "ca", "cb"] if staged_api else ["ca", "cb"], resolve_dependencies=lambda _p: True,
+    )
+    assert [pin.guid for pin in updated] == ["ca"]
+    assert failed[-1].startswith("cb: ")
+    assert _versions(manager, pack) == {"api": "1.0.0", "ca": "2.0.0", "cb": "1.0.0"}
+
+
+def test_disabled_dependency_with_an_absent_old_folder_can_be_enabled(manager, tmp_path):
+    pack = manager.packs.create("Absent")
+    _dependency_dll(manager, tmp_path, "lib", "1.0.0")
+    _dependency_dll(manager, tmp_path, "x", "1.0.0", (("lib", "1.0.0"),))
+    pack.mods = [PinnedMod("lib", "1.0.0", enabled=False, plugin_folders=["Old"])]
+    manager.packs.save(pack)
+    plan = manager.dependency_plan(pack.id, "x", "1.0.0")
+    assert plan.enable == ["lib"] and not plan.problems
+
+
+def test_standalone_copy_fix_survives_an_unrelated_problem(manager, tmp_path):
+    pack = manager.packs.create("Bundle")
+    _dependency_dll(manager, tmp_path, "s", "1.0.0")
+    _dependency_dll(manager, tmp_path, "o", "1.0.0", extra=(("s", "s", "2.0.0"),))
+    _dependency_dll(manager, tmp_path, "one", "1.0.0", conflicts=("two",))
+    _dependency_dll(manager, tmp_path, "two", "1.0.0")
+    for guid in ("s", "o", "one", "two"):
+        manager.add_library_mod_to_pack(pack.id, guid, "1.0.0")
+    plan = manager.imported_dependency_plan(pack.id, ["o", "one"])
+    assert list(plan.disable) == ["s"] and plan.notes and not plan.problems
+
+
+def test_disabled_mod_sharing_a_left_folder_is_still_removed(manager, tmp_path):
+    pack = manager.packs.create("Shared and disabled")
+    for guid in ("X", "Y"):
+        _dependency_dll(manager, tmp_path, guid, "1.0.0")
+    pack.mods = [PinnedMod("X", "1.0.0", plugin_folders=["Y"]),
+                 PinnedMod("Y", "1.0.0", enabled=False, plugin_folders=["Y"])]
+    manager.packs.save(pack)
+    folder = manager.packs.plugins_dir(pack.id) / "Y"
+    folder.mkdir(parents=True)
+    shutil.copy2(manager.library.mod_extracted("Y", "1.0.0") / "Y" / "Y.dll", folder / "Y.dll")
+    (folder / "custom.dll").write_bytes(b"mine")
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == ["X"]
+    assert not (folder / "Y.dll").exists()
+    assert (folder / "custom.dll").read_bytes() == b"mine"
 
 
 def test_stale_ship_folder(manager, tmp_path):
@@ -2956,7 +3202,7 @@ def test_stale_ship_folder(manager, tmp_path):
     pack = manager.packs.create("Old folder")
     pack.mods.append(PinnedMod(guid, "1.5.0", plugin_folders=["ShipShape_paintable"]))
     manager.packs.save(pack)
-    assert manager.imported_dependency_plan(pack.id).problems
+    assert manager.imported_dependency_plan(pack.id).notes
     manager.resolve_pack_artifacts(pack.id)
     assert manager.packs.get(pack.id).find_mod(guid).plugin_folders == [guid]
     assert (manager.packs.plugins_dir(pack.id) / guid / "ShipShape.dll").exists()
@@ -2971,8 +3217,12 @@ def test_stale_ship_folder_ambiguous(manager, tmp_path):
     old = manager.packs.plugins_dir(pack.id) / "Old"
     old.mkdir(parents=True, exist_ok=True)
     (old / "custom.dll").write_bytes(b"keep me")
-    with pytest.raises(ValueError, match="ShipShape"):
-        manager.resolve_pack_artifacts(pack.id)
+    _dependency_dll(manager, tmp_path, "Good", "1.0.0")
+    pack.mods.append(PinnedMod("Good", "1.0.0", plugin_folders=["Good"]))
+    manager.packs.save(pack)
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == ["ShipShape"]
+    assert (manager.packs.plugins_dir(pack.id) / "Good" / "Good.dll").exists()
     assert (old / "custom.dll").read_bytes() == b"keep me"
     assert manager.packs.get(pack.id).find_mod("ShipShape").plugin_folders == ["Old"]
 
@@ -3065,9 +3315,10 @@ def test_stale_ship_folder_assets_only(manager, tmp_path, with_helper):
     pack = manager.packs.create("Partial match")
     pack.mods.append(PinnedMod("ShipShape", "1.5.0", plugin_folders=["Old", "Assets"]))
     manager.packs.save(pack)
-    assert manager.imported_dependency_plan(pack.id).problems
-    with pytest.raises(ValueError, match="ShipShape"):
-        manager.resolve_pack_artifacts(pack.id)
+    assert manager.imported_dependency_plan(pack.id).notes
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == ["ShipShape"]
+    assert not (manager.packs.plugins_dir(pack.id) / "Assets").exists()
 
 
 def test_stale_ship_folder_order_and_rollback(manager, tmp_path):
@@ -3080,10 +3331,14 @@ def test_stale_ship_folder_order_and_rollback(manager, tmp_path):
     pack = manager.packs.get(pack.id)
     occupied = plugins / "Alpha"
     occupied.mkdir(parents=True, exist_ok=True)
-    with pytest.raises(ValueError, match="Alpha"):
-        manager.resolve_pack_artifacts(pack.id)
-    assert not (plugins / "Zulu").exists()
-    assert manager.packs.get(pack.id) == pack
+    (occupied / "mine.dll").write_bytes(b"mine")
+    manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == ["Alpha"]
+    assert (plugins / "Zulu" / "Zulu.dll").exists()
+    assert manager.packs.get(pack.id).find_mod("Alpha").plugin_folders == ["OldAlpha"]
+    assert (occupied / "mine.dll").read_bytes() == b"mine"
+    (occupied / "mine.dll").unlink()
     occupied.rmdir()
     manager.resolve_pack_artifacts(pack.id)
+    assert manager.unmatched_folders == []
     assert [pin.guid for pin in manager.packs.get(pack.id).mods] == ["Zulu", "Alpha"]

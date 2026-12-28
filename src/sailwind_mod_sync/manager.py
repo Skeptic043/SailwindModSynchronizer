@@ -108,13 +108,14 @@ from sailwind_mod_sync.models import (
     version_key,
 )
 from sailwind_mod_sync.packs.dependencies import (
+    APPLY,
     DependencyPlan,
     Requirement,
     dependents_of,
     rule_requirements,
 )
 from sailwind_mod_sync.packs.plugins import PluginInventory, bundled
-from sailwind_mod_sync.packs.resolution import Resolution, lost_requirements, satisfies
+from sailwind_mod_sync.packs.resolution import Resolution, lost_requirements, satisfies, unmatched_problem
 from sailwind_mod_sync.packs.history import (
     PackHistoryEntry,
     load_pack_history,
@@ -131,6 +132,7 @@ from sailwind_mod_sync.packs.modpack import BulkRollbackError, PackStore
 from sailwind_mod_sync.packs.plugin_files import (
     drop_record,
     ConflictResolver,
+    FileConflict,
     FilePlan,
     ask_conflicts,
     baseline_from_package,
@@ -193,6 +195,8 @@ class Manager:
         self.http = http or HttpClient(self.config.token())
         self.library = LibraryStore(self.paths)
         self.packs = PackStore(self.paths)
+        # Mods the last pack preparation left alone, as their saved folders don't match their package.
+        self.unmatched_folders: list[str] = []
         self._plugin_cache_lock = threading.RLock()
         self._plugin_cache_write_lock = threading.Lock()
         self._plugin_cache: dict[tuple, list[PluginMetadata]] = {}
@@ -1234,8 +1238,9 @@ class Manager:
     def dependency_plan(self, pack_id: str, guid: str, key: str) -> DependencyPlan:
         return Resolution(self, pack_id, {guid: key}).solve(guid)
 
-    def _unmatched_package(self, pin: PinnedMod, key: str) -> Path | None:
+    def unmatched_package(self, pin: PinnedMod) -> Path | None:
         """A nonempty folder selection overrides discovery when syncing a profile."""
+        key = self._downloaded_key(pin)
         if not key or not pin.plugin_folders:
             return None
         extracted = self.library.mod_extracted(pin.guid, key)
@@ -1255,13 +1260,13 @@ class Manager:
             return None
         return extracted
 
-    def _repair_package_folders(self, pack: ModPack) -> ModPack:
-        repairs = []
+    def _repair_package_folders(self, pack: ModPack) -> tuple[ModPack, list[str]]:
+        """Correct each saved folder name with one clear match. Return the pack and the mods left alone."""
+        unmatched = []
         for pin in pack.mods:
             if not is_mod_active(pack, pin):
                 continue
-            key = self.library.pinned_key(pin)
-            extracted = self._unmatched_package(pin, key)
+            extracted = self.unmatched_package(pin)
             if extracted is None:
                 continue
             folders = [path for path in extracted.iterdir() if path.is_dir()]
@@ -1272,15 +1277,19 @@ class Manager:
                     or folders[0] not in plugins[0].dll.parents
                     or len(pin.plugin_folders) != 1 or tied_guids(pin.guid)
                     or (self.packs.plugins_dir(pack.id) / pin.plugin_folders[0]).exists()):
-                raise ValueError(f"{pin.guid}: the saved plugin folders do not match the package. "
-                                 "Review the folders before reinstalling this mod.")
-            repairs.append((pin, extracted))
-        if not repairs:
-            return pack
-        with self.packs.changes(pack.id):
-            for pin, extracted in repairs:
-                self._change_pack_mod(pack.id, pin, extracted, install=True, require_artifact=True, repair=True)
-        return self.packs.get(pack.id)
+                log.warning("Leaving %s as it is: its saved plugin folders do not match the package", pin.guid)
+                unmatched.append(pin.guid)
+                continue
+            try:
+                self._change_pack_mod(
+                    pack.id, replace(pin), extracted, install=True, require_artifact=True, repair=True,
+                )
+            except BulkRollbackError:
+                raise
+            except (OSError, ValueError) as exc:
+                log.warning("Leaving %s as it is: could not correct its plugin folders: %s", pin.guid, exc)
+                unmatched.append(pin.guid)
+        return self.packs.get(pack.id), unmatched
 
     def imported_dependency_plan(self, pack_id: str, guids: Collection[str] | None = None) -> DependencyPlan:
         pack = self.packs.get(pack_id)
@@ -1288,13 +1297,45 @@ class Manager:
                  if pin.enabled and (guids is None or pin.guid in guids)}
         resolution = Resolution(self, pack_id, roots)
         plan = resolution.solve(pack.name)
+        if plan.problems:
+            plan = self._unblocked_plan(pack_id, plan)
         if guids is None:
             for guid in roots:
-                if self._unmatched_package(pack.find_mod(guid), roots[guid]):
-                    plan.problems.append(f"{guid}: the saved plugin folders do not match the package")
+                if self.unmatched_package(pack.find_mod(guid)):
+                    if (problem := unmatched_problem(guid)) not in [*plan.notes, *plan.problems]:
+                        plan.notes.append(problem)
                 elif not resolution.plugins[guid]:
-                    plan.problems.append(f"{guid} has no readable plugin declarations")
+                    plan.notes.append(f"{guid} has no readable plugin declarations")
         return plan
+
+    def _unblocked_plan(self, pack_id: str, plan: DependencyPlan) -> DependencyPlan:
+        """Offer the changes needed by mods without a problem, and only list the problems of the others."""
+        needing = {reason.owner for reasons in plan.reasons.values() for reason in reasons}
+        needing |= plan.disable.keys() | {plugin.owner for plugin in plan.disable.values()}
+        fixes: DependencyPlan | None = None
+        problems = list(plan.problems)
+        clean: dict[str, str] = {}
+        for guid, key in plan.roots.items():
+            if guid not in needing:
+                continue
+            alone = Resolution(self, pack_id, {guid: key}).solve(guid)
+            if alone.problems or not alone.changed_mods():
+                continue
+            # Fixes that work alone can still conflict with each other. Keep the first.
+            together = Resolution(self, pack_id, {**clean, guid: key}).solve(plan.mod) if clean else None
+            if together is not None and together.problems:
+                problems.extend(together.problems)
+                continue
+            clean[guid] = key
+            fixes = together
+        if not clean:
+            return plan
+        fixes = fixes or Resolution(self, pack_id, clean).solve(plan.mod)
+        fixes.notes = list(dict.fromkeys([*problems, *(
+            f"{', '.join(dict.fromkeys(r.owner for r in plan.reasons[guid]))} requires {guid}, which is missing"
+            for guid in plan.missing if guid not in fixes.missing
+        )]))
+        return fixes
 
     def affected_consumers(self, before: PluginInventory, changed: set[str]) -> list[str]:
         """Local imports may replace a cached DLL without changing its version or library key."""
@@ -1349,15 +1390,18 @@ class Manager:
                                            resolve_unowned_folders=resolve_unowned_folders)
                 return True
             for guid, release in plan.fetch.items():
-                if (guid, release) in fetched:
-                    raise ValueError(f"{guid} could not be verified. No dependency changes applied.")
-                fetched.add((guid, release))
-                key, _ = self._cache_release(guid, release.repo, version_id(release.raw),
-                                             release.raw or None, progress)
-                if not satisfies(self._artifact_plugins(guid, key), plan.reasons[guid]):
-                    raise ValueError(f"{guid} {release.raw} does not declare the required plugin and version. "
-                                     "No dependency changes applied.")
+                with _naming_dependency(guid):
+                    if (guid, release) in fetched:
+                        raise ValueError(f"{guid} could not be verified. No dependency changes applied.")
+                    fetched.add((guid, release))
+                    key, _ = self._cache_release(guid, release.repo, version_id(release.raw),
+                                                 release.raw or None, progress)
+                    if not satisfies(self._artifact_plugins(guid, key), plan.reasons[guid]):
+                        raise ValueError(f"{guid} {release.raw} does not declare the required plugin and version. "
+                                         "No dependency changes applied.")
+            notes = plan.notes
             plan = Resolution(self, pack_id, plan.roots, plan.departing).solve(plan.mod)
+            plan.notes = notes
         return False
 
     def apply_dependency_plan(
@@ -1387,16 +1431,18 @@ class Manager:
                 raise ValueError(f"{guid} changed since review. Check dependencies again.")
         with self.packs.changes(pack_id):
             for guid in plan.disable:
-                self._set_bulk_mod_enabled(pack_id, guid, False)
+                with _naming_dependency(guid):
+                    self._set_bulk_mod_enabled(pack_id, guid, False)
             for guid in dict.fromkeys([*reversed(plan.visited), *plan.enable]):
                 reason = ", ".join(dict.fromkeys(self.mod_display_name(r.owner) for r in plan.reasons.get(guid, [])))
-                if guid in plan.cached:
-                    self.add_library_mod_to_pack(
-                        pack_id, guid, plan.cached[guid], progress=progress, required_by=reason,
-                        resolve_conflicts=resolve_conflicts, resolve_unowned_folders=resolve_unowned_folders,
-                    )
-                if guid in plan.enable:
-                    self._set_bulk_mod_enabled(pack_id, guid, True, resolve_conflicts, required_by=reason)
+                with _naming_dependency(guid):
+                    if guid in plan.cached:
+                        self.add_library_mod_to_pack(
+                            pack_id, guid, plan.cached[guid], progress=progress, required_by=reason,
+                            resolve_conflicts=resolve_conflicts, resolve_unowned_folders=resolve_unowned_folders,
+                        )
+                    if guid in plan.enable:
+                        self._set_bulk_mod_enabled(pack_id, guid, True, resolve_conflicts, required_by=reason)
 
     def set_mod_repo(self, guid: str, repo: str, pack_id: str | None = None) -> str:
         """Set the repository of ``guid`` and return its canonical URL.
@@ -1770,15 +1816,15 @@ class Manager:
         resolve_conflicts: ConflictResolver | None = None,
         resolve_dependencies: DependencyResolver | None = None,
     ) -> tuple[list[PinnedMod], list[str]]:
-        """Update each mod of ``guids`` in the pack.
+        """Update each mod of ``guids`` in the pack, carrying on past mods that fail.
 
-        Download failures are skipped individually. When dependency review is enabled, applying the
-        staged batch runs atomically and rolls back all reviewed updates in that pack on failure.
-        Return the updated pins and a failure line for each mod or batch that could not be updated.
+        With ``resolve_dependencies``, the updates and what they need are reviewed together.
+        Return the updated pins and a ``"guid: reason"`` line for each mod that could not be updated.
         """
         updated: list[PinnedMod] = []
         failures: list[str] = []
         staged = {}
+        not_downloaded: set[str] = set()
         self.packs.check_recovery(pack_id)
         for index, guid in enumerate(guids, start=1):
             try:
@@ -1801,33 +1847,104 @@ class Manager:
             except Exception as exc:
                 log.warning("Could not update %s in pack %s: %s", guid, pack_id, exc)
                 failures.append(f"{guid}: {str(exc).strip() or type(exc).__name__}")
+                not_downloaded.add(guid)
         if staged:
+            done, failed = self._install_staged_updates(
+                pack_id, staged, not_downloaded, resolve_dependencies,
+                progress=progress, resolve_conflicts=resolve_conflicts,
+            )
+            updated.extend(done)
+            failures.extend(failed)
+        return updated, failures
+
+    def _install_staged_updates(
+        self, pack_id: str, staged: dict[str, tuple[str, str]], failed: set[str], ask: DependencyResolver, *,
+        progress: ProgressFn | None, resolve_conflicts: ConflictResolver | None,
+    ) -> tuple[list[PinnedMod], list[str]]:
+        """Install the downloaded updates ``staged`` maps to their library key and repository.
+
+        Updates can need each other, so each attempt is applied as a whole. One that fails is undone and repeated
+        without the mod that failed and the mods that need its update. ``failed`` names the updates that failed before.
+        """
+        staged = dict(staged)
+        failures: list[str] = []
+        failed = set(failed)
+        answers: list[tuple[frozenset, bool | None]] = []
+        chosen: dict[FileConflict, bool] = {}
+
+        def ask_once(review: DependencyPlan) -> bool | None:
+            nonlocal plan
+            plan = review
+            choices = review.choices()
+            for seen, answer in answers:
+                if choices <= seen or (answer is False and choices - {(APPLY,)} <= seen):
+                    return answer
+            answer = ask(review)
+            answers.append((choices, answer))
+            return answer
+
+        def conflicts_once(conflicts: list[FileConflict]) -> set[FileConflict]:
+            if new := [conflict for conflict in conflicts if conflict not in chosen]:
+                use_new = set(resolve_conflicts(new) or ())
+                chosen.update((conflict, conflict in use_new) for conflict in new)
+            return {conflict for conflict in conflicts if chosen[conflict]}
+
+        def drop(guids: Collection[str], reason: str = "") -> None:
+            for guid in [guid for guid in staged if guid in guids]:
+                del staged[guid]
+                failed.add(guid)
+                if reason:
+                    log.warning("Could not update %s in pack %s: %s", guid, pack_id, reason)
+                    failures.append(f"{guid}: {reason}")
+
+        def stopped_by(dependencies: Collection[str]) -> set[str]:
+            """Return the staged updates that only work with a change to one of ``dependencies``."""
+            wanted = set(dependencies)
+            if not wanted:
+                return set()
+            return {
+                guid for guid, key in roots.items()
+                if wanted & Resolution(self, pack_id, {guid: key}).solve(guid).changed_mods()
+            } or plan.roots_needing(wanted)
+
+        resolver = conflicts_once if resolve_conflicts is not None else None
+        while staged:
             pack = self.packs.get(pack_id)
             roots = {g: key for g, (key, _) in staged.items() if pack.find_mod(g).enabled}
-            current_guid = ""
+            updating = ""
+            updated: list[PinnedMod] = []
+            plan = DependencyPlan(pack.name)
             try:
                 plan = Resolution(self, pack_id, roots).solve(pack.name)
+                held_back = failed & (plan.cached.keys() | plan.fetch.keys())
+                if needing := stopped_by(held_back):
+                    drop(needing, f"needs an update of {', '.join(sorted(held_back))} that wasn't installed")
+                    continue
                 with self.packs.changes(pack_id):
-                    self.review_dependencies(pack_id, plan, resolve_dependencies, progress=progress,
-                                             resolve_conflicts=resolve_conflicts)
+                    self.review_dependencies(pack_id, plan, ask_once, progress=progress, resolve_conflicts=resolver)
                     current = self.packs.get(pack_id)
                     for guid, (key, repo) in staged.items():
-                        current_guid = guid
                         # Preserve the choice just approved for a previously disabled dependency.
                         if guid not in roots and current.find_mod(guid).enabled:
                             continue
+                        updating = guid
                         updated.append(self.add_library_mod_to_pack(
-                            pack_id, guid, key, repo=repo, progress=progress, resolve_conflicts=resolve_conflicts,
+                            pack_id, guid, key, repo=repo, progress=progress, resolve_conflicts=resolver,
                         ))
-                    current_guid = ""
-            except ChangeCancelled:
-                return [], failures
+                    updating = ""
+                return updated, failures
+            except ChangeCancelled as exc:
+                if not updating:
+                    return [], failures
+                log.info("Did not update %s in pack %s: %s", updating, pack_id, exc)
+                drop({updating})
             except BulkRollbackError:
                 raise
             except Exception as exc:
-                where = f" while updating {current_guid}" if current_guid else ""
-                return [], [*failures, f"Rolled back the reviewed updates in {pack.name}{where}: {exc}"]
-        return updated, failures
+                # A dependency that can't be changed only stops the updates that need it.
+                stopped = {updating} if updating else stopped_by({exc.dependency} if hasattr(exc, "dependency") else ())
+                drop(stopped or set(staged), str(exc).strip() or type(exc).__name__)
+        return [], failures
 
     def updatable_guids(self, pack: ModPack) -> list[str]:
         """Return the GUIDs of ``pack``'s mods that Update all would update."""
@@ -2416,10 +2533,13 @@ class Manager:
                 pinned.plugin_folders = list(meta.plugin_folders)
         self.packs.save(pack)
         if sync_plugins:
-            pack = self._repair_package_folders(pack)
+            pack, self.unmatched_folders = self._repair_package_folders(pack)
             plugins = self.packs.plugins_dir(pack_id)
             plugins.mkdir(parents=True, exist_ok=True)
-            sync_pack_plugins(pack, plugins, self.library, self.packs.pack_dir(pack_id), resolve_conflicts)
+            sync_pack_plugins(
+                pack, plugins, self.library, self.packs.pack_dir(pack_id), resolve_conflicts,
+                leave=self.unmatched_folders,
+            )
         log.info("Resolved pack %s: %s missing of %s", pack_id, missing, total)
 
     def play(
@@ -2847,6 +2967,17 @@ class Manager:
 
 def _takes_repo(pack: ModPack, pinned: PinnedMod, pack_id: str | None) -> bool:
     return pack_id is None or pack.id == pack_id or not pinned.repo
+
+
+@contextmanager
+def _naming_dependency(guid: str):
+    """Record on an error which dependency it stopped, so the caller knows what else it affects."""
+    try:
+        yield
+    except Exception as exc:
+        if not hasattr(exc, "dependency"):
+            exc.dependency = guid
+        raise
 
 
 def _copy_matching_configs(source: Path, dest: Path, guids: set[str]) -> None:

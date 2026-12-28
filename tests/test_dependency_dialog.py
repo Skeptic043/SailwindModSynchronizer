@@ -35,6 +35,15 @@ def test_mod_question_answers(click, label: str, expected: bool | None) -> None:
     assert shown == [["Apply changes", "Cancel", "Continue without changes"]]
 
 
+def test_notes_are_listed_without_blocking_the_fixes(click) -> None:
+    from sailwind_mod_sync.ui.dependency_dialog import ask_dependencies
+
+    shown = click("Apply changes")
+    plan = DependencyPlan("Shared", download=["com.example.api"], notes=["Other mod has no readable plugin declarations"])
+    assert ask_dependencies(plan, "Shared", str, imported=True) is True
+    assert shown == [["Apply changes", "Keep as is"]]
+
+
 def test_import_with_only_uncataloged_mods_just_informs(click) -> None:
     from sailwind_mod_sync.ui.dependency_dialog import ask_dependencies
 

@@ -652,7 +652,7 @@ def test_single_input_filter_blocks_actual_input_without_repainting_controls(win
                      if window.pack_list.item(row).data(Qt.ItemDataRole.UserRole) == other.id)
     try:
         QTest.mouseClick(first, Qt.MouseButton.LeftButton)
-        assert entered.wait(2)
+        assert entered.wait(15)  # The dependency check reads every mod's DLLs first.
         assert window._single_input_filter_installed
         app.processEvents()
         assert appearance == [(widget.isEnabled(), widget.palette(), widget.font(), widget.styleSheet()) for widget in controls]
@@ -1138,6 +1138,12 @@ def test_play_refreshes_pack_view_when_every_mod_downloaded(window, manager, mon
     monkeypatch.setattr(window, "_open_launch_splash", lambda splash, *, status: None)
     window._sailwind_started(None, pack_id=pack.id)
     assert "not downloaded" not in window.pack_view.subtitle.text()
+
+    shown = []
+    monkeypatch.setattr(window, "_open_launch_splash", lambda splash, *, status: shown.append(status))
+    manager.unmatched_folders = ["example.test"]
+    window._sailwind_started(None, pack_id=pack.id)
+    assert "may not load, because the saved folder doesn't match the download." in shown[0]
 
 
 def test_background_mod_scan_shows_spinner_until_done(window, manager, monkeypatch):

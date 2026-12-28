@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import chain
 
 from sailwind_mod_sync.models import version_key
 
@@ -69,6 +70,9 @@ class DuplicatePlugin:
     bundled_hash: str
 
 
+APPLY = "apply"
+
+
 @dataclass
 class DependencyPlan:
     """What adding ``mod`` needs: catalog mods to download, pinned mods to enable or update, and missing mods."""
@@ -89,9 +93,44 @@ class DependencyPlan:
     versions: dict[str, str] = field(default_factory=dict)
     deferred: dict[str, str] = field(default_factory=dict)
     visited: list[str] = field(default_factory=list)
+    # Findings about mods these changes don't touch. Unlike problems, they don't block the changes.
+    notes: list[str] = field(default_factory=list, compare=False)
 
     def __bool__(self) -> bool:
-        return bool(self.disable or self.download or self.enable or self.update or self.missing or self.problems)
+        return bool(self.disable or self.download or self.enable or self.update or self.missing or self.problems
+                    or self.notes)
+
+    def changed_mods(self) -> set[str]:
+        return {*self.disable, *self.download, *self.enable, *self.update}
+
+    def roots_needing(self, targets: Iterable[str]) -> set[str]:
+        """Return the reviewed mods that need any of ``targets``, directly or through other mods."""
+        found: set[str] = set()
+        pending = list(targets)
+        while pending:
+            guid = pending.pop()
+            if guid in found:
+                continue
+            found.add(guid)
+            pending.extend(reason.owner for reason in self.reasons.get(guid, ()))
+            if guid in self.disable:
+                pending.append(self.disable[guid].owner)
+        return found & self.roots.keys()
+
+    def choices(self) -> frozenset[tuple[str, ...]]:
+        """Return everything the player is asked to accept, to recognize a plan they already answered.
+
+        Accepting a plan with downloads only allows those downloads, so it is no answer to changing the pack.
+        """
+        return frozenset(chain(
+            () if self.fetch else ((APPLY,),),
+            (("disable", guid) for guid in self.disable),
+            (("enable", guid) for guid in self.enable),
+            (("cached", guid, key) for guid, key in self.cached.items()),
+            (("fetch", guid, release.raw) for guid, release in self.fetch.items()),
+            (("missing", guid) for guid in self.missing),
+            (("problem", problem) for problem in self.problems),
+        ))
 
 
 def rule_requirements(guids: Iterable[str], *, removal: bool = False) -> list[Requirement]:

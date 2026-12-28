@@ -26,6 +26,10 @@ def requirements(guid: str, plugins: list[PluginMetadata]) -> list[Requirement]:
     ]
 
 
+def unmatched_problem(guid: str) -> str:
+    return f"{guid}: the saved plugin folders do not match the package"
+
+
 def satisfies(plugins: list[PluginMetadata], reasons: list[Requirement]) -> bool:
     return all(any(p.guid.casefold() == r.guid.casefold() and
                    (not r.minimum_version or version_key(p.version) >= version_key(r.minimum_version))
@@ -324,4 +328,10 @@ class Resolution:
                     for provider in providers[other.casefold()]:
                         if provider.pin_guid in active and (guid in touched or provider.pin_guid in touched):
                             plan.problems.append(f"{plugin.guid} is incompatible with {other}")
+        for guid in sorted(plan.changed_mods() & self.pins.keys()):
+            # Changing the mod would clear whatever is in those folders now.
+            pin = self.pins[guid]
+            plugins_dir = self.manager.packs.plugins_dir(self.pack.id)
+            if any((plugins_dir / name).exists() for name in pin.plugin_folders) and self.manager.unmatched_package(pin):
+                plan.problems.append(unmatched_problem(guid))
         return plan
