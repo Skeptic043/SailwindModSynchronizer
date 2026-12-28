@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import threading
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -2746,6 +2748,62 @@ def test_bundle_reimport_rechecks_consumer(manager, tmp_path):
     dll.write_bytes(managed_dll((("crew", "Crew", "1.0.0"),)))
     manager.import_local_mod(dll, pack.id)
     assert manager.affected_consumers(snapshot, {"crew"}) == ["consumer"]
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Only Windows refuses to replace a file that is being read")
+
+
+def _read_briefly(path):
+    handle = path.open("rb")
+    threading.Timer(0.2, handle.close).start()
+
+
+def _pack_with_installed_mod(manager, tmp_path):
+    pack = manager.packs.create("Reading")
+    _dependency_dll(manager, tmp_path, "crew", "1.0.0")
+    manager.add_library_mod_to_pack(pack.id, "crew", "1.0.0")
+    dll = next(manager.packs.plugins_dir(pack.id).rglob("crew.dll"))
+    return pack.id, manager.packs.manifest_path(pack.id), dll
+
+
+@windows_only
+@pytest.mark.parametrize("held", ["manifest", "plugin"])
+def test_mod_change_waits_for_a_file_being_read(manager, tmp_path, held):
+    pack_id, manifest, dll = _pack_with_installed_mod(manager, tmp_path)
+    _read_briefly(manifest if held == "manifest" else dll)
+    with manager.packs.changes(pack_id):
+        manager._set_bulk_mod_enabled(pack_id, "crew", False)
+    assert not manager.packs.get(pack_id).find_mod("crew").enabled
+    assert not dll.exists()
+
+
+@windows_only
+@pytest.mark.parametrize("held", ["manifest", "plugin"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_undoing_a_mod_change_waits_for_a_file_being_read(manager, tmp_path, enabled, held):
+    pack_id, manifest, dll = _pack_with_installed_mod(manager, tmp_path)
+    if enabled:
+        with manager.packs.changes(pack_id):
+            manager._set_bulk_mod_enabled(pack_id, "crew", False)
+    before = manifest.read_bytes()
+    with pytest.raises(ValueError, match="later step"):
+        with manager.packs.changes(pack_id):
+            manager._set_bulk_mod_enabled(pack_id, "crew", enabled)
+            moved = dll if enabled else next(manager.packs.pack_dir(pack_id).glob(".bulk-*/backup/crew/crew.dll"))
+            _read_briefly(manifest if held == "manifest" else moved)
+            raise ValueError("later step")
+    assert manifest.read_bytes() == before
+    assert dll.is_file() != enabled
+    assert manager.bulk_recovery_path(pack_id) is None
+
+
+@windows_only
+def test_removing_a_mod_waits_for_a_file_being_read(manager, tmp_path):
+    pack_id, _manifest, dll = _pack_with_installed_mod(manager, tmp_path)
+    _read_briefly(dll)
+    manager.packs.remove_mod(pack_id, "crew")
+    assert manager.packs.get(pack_id).find_mod("crew") is None
+    assert not dll.parent.exists()
 
 
 @pytest.mark.parametrize("answer", [None, True])

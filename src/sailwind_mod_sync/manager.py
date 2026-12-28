@@ -57,7 +57,7 @@ from sailwind_mod_sync.game.bepinex import (
 from sailwind_mod_sync.game.wait_window import linux_game_process_running, window_exists_for_image
 from sailwind_mod_sync.game.detect import detect_game_path, resolve_game_dir
 from sailwind_mod_sync.game.launch import launch_modded, launch_vanilla
-from sailwind_mod_sync.fileutil import atomic_write_json
+from sailwind_mod_sync.fileutil import atomic_write_json, remove_folder, replace_path
 from sailwind_mod_sync.game.plugin_metadata import (
     PluginDependency,
     PluginMetadata,
@@ -2112,7 +2112,7 @@ class Manager:
         parent.mkdir(parents=True, exist_ok=True)
         target = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=parent))
         for folder in folders:
-            folder.replace(target / folder.name)
+            replace_path(folder, target / folder.name)
             log.info("Moved plugin folder %s no mod owned in profile %s to %s", folder.name, pack_id, target)
 
     def _change_pack_mod(self, pack_id: str, pinned: PinnedMod, extracted: Path, **options) -> None:
@@ -2312,19 +2312,19 @@ class Manager:
                 for name in present:
                     target = plugins / name
                     if target.exists():
-                        target.replace(backup / name)
+                        replace_path(target, backup / name)
                         moved.append(name)
                 if cache_target is not None:
                     cache_target.parent.mkdir(parents=True, exist_ok=True)
                     if cache_present:
-                        cache_target.replace(cache_backup)
-                    cache_source.replace(cache_target)
+                        replace_path(cache_target, cache_backup)
+                    replace_path(cache_source, cache_target)
                     cache_installed = True
                 for name in folders:
-                    (staged / name).replace(plugins / name)
+                    replace_path(staged / name, plugins / name)
                     installed.append(name)
                 # Atomic replacement also avoids a truncated manifest on save failure.
-                manifest.replace(self.packs.manifest_path(pack_id))
+                replace_path(manifest, self.packs.manifest_path(pack_id))
 
                 def record():
                     if install:
@@ -2350,24 +2350,24 @@ class Manager:
             except Exception as original:
                 try:
                     for name in installed:
-                        shutil.rmtree(plugins / name)
+                        remove_folder(plugins / name)
                     for name in moved:
-                        (backup / name).replace(plugins / name)
+                        replace_path(backup / name, plugins / name)
                     if cache_target is not None:
                         # Backup presence also covers a rename that succeeded
                         # before an exception was reported to the caller.
                         if cache_backup.exists():
                             if cache_target.exists():
-                                shutil.rmtree(cache_target)
-                            cache_backup.replace(cache_target)
+                                remove_folder(cache_target)
+                            replace_path(cache_backup, cache_target)
                         elif not cache_present and (cache_installed or not cache_source.exists()):
                             if cache_target.exists():
-                                shutil.rmtree(cache_target)
+                                remove_folder(cache_target)
                     active_manifest = self.packs.manifest_path(pack_id)
                     if active_manifest.read_bytes() != original_manifest:
                         restored_manifest = work / "restore-modpack.json"
                         restored_manifest.write_bytes(original_manifest)
-                        restored_manifest.replace(active_manifest)
+                        replace_path(restored_manifest, active_manifest)
                 except Exception as rollback:
                     preserve = True
                     raise BulkRollbackError(

@@ -771,7 +771,7 @@ def test_empty_folder_list_uses_atomic_manifest_only_change(manager, monkeypatch
         result = manager.set_mod_enabled(pack.id, pin.guid, enabled)
         assert result.find_mod(pin.guid).enabled == enabled
         assert result.find_mod(pin.guid).plugin_folders == []
-    assert len(replacements) == 1
+    assert len(set(replacements)) == 1
     assert not plugins.exists()
     assert not list(manager.packs.pack_dir(pack.id).glob(".bulk-*"))
 

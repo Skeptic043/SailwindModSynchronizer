@@ -5,6 +5,7 @@ import shutil
 from collections.abc import Collection
 from pathlib import Path
 
+from sailwind_mod_sync.fileutil import remove_folder
 from sailwind_mod_sync.library.special_mods import is_mod_active
 from sailwind_mod_sync.library.store import LibraryStore
 from sailwind_mod_sync.models import ModPack, PinnedMod
@@ -145,7 +146,7 @@ def install_pinned_into_plugins(pinned: PinnedMod, extracted: Path, plugins_dir:
         src = extracted / folder
         dst = plugins_dir / folder
         if dst.exists():
-            shutil.rmtree(dst)
+            remove_folder(dst)
         shutil.copytree(src, dst)
     return folders
 
@@ -156,4 +157,4 @@ def remove_plugin_folders(plugins_dir: Path, folders: list[str]) -> None:
     for folder in folders:
         target = plugins_dir / folder
         if target.exists():
-            shutil.rmtree(target)
+            remove_folder(target)
