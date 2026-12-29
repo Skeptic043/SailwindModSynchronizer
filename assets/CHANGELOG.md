@@ -1,5 +1,11 @@
 # Change Log
 
+## 0.11.1rc34 (Unofficial Windows preview)
+
+- When a download includes another mod, such as the Ship's Cutter with Swan, Mod Sync asks whether to add it. Updating a mod no longer removes one you already had
+- The Ship's Cutter has its own entry in the catalog
+- Mods released as `.7z` or `.rar` install faster
+
 ## 0.11.1rc33 (Unofficial Windows preview)
 
 - Edit and search mod settings in the new **Config** tab and copy settings between packs

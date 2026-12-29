@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         "https://github.com/DiamondMiner99/sailwind-blueprints",
         "https://github.com/JohnGilb/SailwindBlackBox",
         "https://github.com/JohnGilb/SailwindPerformance",
+        "https://github.com/Regnion/Swan-class_Sloop-of-War",
     }
     for source, dest in (("ModList.json", "preview.json"), ("release_versions.json", "versions.json")):
         rows = json.loads((REPO_ROOT / "catalog" / source).read_text(encoding="utf-8"))
