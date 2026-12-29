@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pytest
 
 from sailwind_mod_sync.catalog.release_index import (
     fetch_release_index,
@@ -113,6 +114,14 @@ def test_fetch_release_index_caches_with_etag_and_handles_304_and_404(paths: App
         assert third == first
     finally:
         client.close()
+
+
+def test_unreadable_cached_release_index_is_ignored(paths: AppPaths) -> None:
+    from sailwind_mod_sync.catalog.release_index import load_cached_release_index
+
+    paths.release_index_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.release_index_file.write_bytes(b"\xff\xfe not text")
+    assert load_cached_release_index(paths) is None
 
 
 def test_fresh_index_releases_filters_stale_entries() -> None:
@@ -281,6 +290,130 @@ def test_scan_updates_with_index_does_not_regress_newer_known_versions(paths: Ap
     assert not paths.scanned_versions_file.exists()
 
 
+@pytest.mark.parametrize(
+    ("token", "age_hours", "from_index"),
+    [
+        ("", 8, True),  # GitHub often rebuilds the index many hours apart
+        ("", 25, False),
+        ("token", 2, True),
+        ("token", 8, False),  # a token can get newer results from GitHub itself
+    ],
+)
+def test_index_age_accepted_by_update_scan_depends_on_token(
+    paths: AppPaths, monkeypatch, token: str, age_hours: int, from_index: bool
+) -> None:
+    repos = [f"https://github.com/owner/mod{i}" for i in range(15)]
+    index = merge_release_index(
+        None,
+        {repo: (_release("v2.0.0"), None) for repo in repos},
+        repos,
+        now=datetime.now(timezone.utc) - timedelta(hours=age_hours),
+    )
+    asked: list[str] = []
+
+    def live(_http, urls, **_kwargs):
+        asked.extend(urls)
+        return {url.lower(): (_release("v3.0.0"), None) for url in urls}
+
+    monkeypatch.setattr("sailwind_mod_sync.manager.batch_latest_releases", live)
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=index)))
+    manager = Manager(paths=paths, config=AppConfig(), http=HttpClient(token=token, client=client))
+    manager.catalog = [
+        CatalogEntry(
+            repo=repo, guids=[repo], primary_guid=repo, name=repo,
+            latest_raw="v1.0.0", latest_version="1.0.0", available=True,
+        )
+        for repo in repos
+    ]
+    try:
+        manager.scan_updates(live=True, use_index=True)
+    finally:
+        manager.close()
+        client.close()
+
+    assert asked == (repos if token and not from_index else [])
+    assert manager.last_update_scan_skipped == (15 if not token and not from_index else 0)
+    expected = "v2.0.0" if from_index else ("v3.0.0" if token else "v1.0.0")
+    assert {entry.latest_raw for entry in manager.catalog} == {expected}
+
+
+def test_automatic_mod_checks_can_be_changed_without_a_token(paths: AppPaths, monkeypatch) -> None:
+    from PySide6.QtWidgets import QApplication
+    from sailwind_mod_sync.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _app = QApplication.instance() or QApplication([])
+    config = AppConfig()
+    dialog = SettingsDialog(config, paths)
+    assert dialog.auto_scan.isEnabled()
+    dialog.auto_scan.setChecked(False)
+    dialog.apply_to(config)
+    assert config.auto_scan_mods is False
+
+
+@pytest.mark.parametrize(
+    ("token", "index_online", "answered", "newest", "message"),
+    [
+        ("", True, 1, "v2.0.0", "Update scan complete"),
+        (
+            "", True, 0, "v2.0.0",
+            "Update scan stopped by GitHub's rate limit after 15 of 16 repositories. "
+            "A GitHub token in Settings raises the limit.",
+        ),
+        (
+            "", False, 12, "v3.0.0",
+            "Update scan stopped by GitHub's rate limit after 12 of 16 repositories. "
+            "A GitHub token in Settings raises the limit.",
+        ),
+        ("token", True, 16, "v3.0.0", "Update scan complete"),
+        ("token", True, 0, "v1.0.0", "Update scan stopped by GitHub's rate limit after 0 of 16 repositories."),
+    ],
+)
+def test_manual_update_check_reports_what_it_covered(
+    window, manager, monkeypatch, token: str, index_online: bool, answered: int, newest: str, message: str,
+) -> None:
+    _app, window = window
+    listed = [f"https://github.com/owner/mod{i}" for i in range(15)]
+    repos = [*listed, "https://github.com/owner/unlisted"]
+    index = merge_release_index(
+        None, {repo: (_release("v2.0.0"), None) for repo in listed}, listed,
+        now=datetime.now(timezone.utc) - timedelta(hours=8),
+    )
+    release = {
+        "tag_name": "v3.0.0", "name": "v3.0.0", "published_at": "2026-12-24T00:00:00Z",
+        "assets": [{"name": "Mod.zip", "browser_download_url": "https://example.invalid/Mod.zip", "size": 1}],
+    }
+    remaining = [answered]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == RELEASE_INDEX_URL:
+            return httpx.Response(200, json=index) if index_online else httpx.Response(404)
+        if request.url.path == "/graphql" and answered:
+            return httpx.Response(502)  # Each repository is then looked up on its own.
+        if not remaining[0]:
+            return httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit exceeded"})
+        remaining[0] -= 1
+        return httpx.Response(200, json=[release])
+
+    manager.catalog = [
+        CatalogEntry(
+            repo=repo, guids=[repo], primary_guid=repo, name=repo,
+            latest_raw="v1.0.0", latest_version="1.0.0", available=True,
+        )
+        for repo in repos
+    ]
+    monkeypatch.setattr(window, "_run", lambda work, done, _title: done(work(None)))
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(manager, "http", HttpClient(token=token, client=client))
+    try:
+        window._scan_updates()
+    finally:
+        client.close()
+
+    assert manager.catalog[0].latest_raw == newest
+    assert window.statusBar().currentMessage() == message
+
+
 def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPaths, monkeypatch) -> None:
     monkeypatch.setattr(
         "sailwind_mod_sync.manager.latest_releases",
@@ -311,3 +444,24 @@ def test_scan_updates_live_scan_remains_authoritative_without_index(paths: AppPa
     assert manager.catalog[0].latest_raw == "v1.5.0"
     assert manager.catalog[0].prerelease_raw == ""
 
+
+
+def test_release_date_matches_catalog_version_and_survives_scan(manager, paths, monkeypatch):
+    import json
+    from dataclasses import replace
+    from sailwind_mod_sync.catalog.mvc import build_catalog
+
+    entry = manager.catalog[0]
+    date = "2026-02-15T15:40:00Z"
+    cache = paths.etag_dir / "example_test.release.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"tag_name": "v1.0.0", "published_at": date}), encoding="utf-8")
+    assert build_catalog(paths, [replace(entry)], [])[0].published_at == date
+    assert not build_catalog(paths, [replace(entry, latest_raw="2.0.0")], [])[0].published_at
+    release = replace(_release("v2.0.0"), published_at="2026-03-01T00:00:00Z")
+    monkeypatch.setattr("sailwind_mod_sync.manager.batch_latest_releases", lambda *a, **kw: {entry.repo: (release, None)})
+    manager.scan_updates(live=True)
+    assert entry.published_at == release.published_at
+    cache.unlink()
+    assert build_catalog(paths, [replace(entry, published_at="")], [])[0].published_at == release.published_at
+    assert not build_catalog(paths, [replace(entry, latest_raw="v3.0.0", published_at="")], [])[0].published_at

@@ -7,22 +7,25 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from sailwind_mod_sync import autostart
-from sailwind_mod_sync.config import AppConfig
+from sailwind_mod_sync.config import AppConfig, TEXT_SCALES
 from sailwind_mod_sync.constants import GITHUB_NEW_TOKEN_URL
 from sailwind_mod_sync.game.proton import (
     PrefixChangeError,
@@ -31,6 +34,7 @@ from sailwind_mod_sync.game.proton import (
     sailwind_prefix_registry,
 )
 from sailwind_mod_sync.paths import AppPaths
+from sailwind_mod_sync.ui.appearance import CONTRAST_OPTIONS, text_scale_label
 from sailwind_mod_sync.ui.links import open_web_url
 from sailwind_mod_sync.ui.tray import tray_available
 
@@ -105,12 +109,10 @@ class SettingsDialog(QDialog):
         updates.addRow("App updates", self.check_updates)
         self.auto_scan = QCheckBox("Automatically check for mod updates")
         self.auto_scan.setToolTip(
-            "Scans your catalog repositories for new releases after startup. "
-            "Requires a GitHub token."
+            "Looks for new mod releases after startup. "
+            "With a GitHub token, new releases can show up sooner."
         )
         self.auto_scan.setChecked(config.auto_scan_mods)
-        self.auto_scan.setEnabled(bool(config.token()))
-        self.token.textChanged.connect(self._sync_auto_scan_enabled)
         updates.addRow("Mod updates", self.auto_scan)
         self.prerelease_updates = QCheckBox("Include prereleases in mod updates")
         self.prerelease_updates.setToolTip(
@@ -166,6 +168,22 @@ class SettingsDialog(QDialog):
         startup_row.addWidget(self.start_in_tray)
         general.addRow("Startup", startup_row)
 
+        self.text_scale = QComboBox()
+        for scale in TEXT_SCALES:
+            self.text_scale.addItem(text_scale_label(scale), scale)
+        scale_index = self.text_scale.findData(config.text_scale)
+        self.text_scale.setCurrentIndex(max(0, scale_index))
+        self.text_scale.setToolTip("Scale text across Sailwind Mod Synchronizer")
+        general.addRow("Text size", self.text_scale)
+
+        self.contrast_mode = QComboBox()
+        for mode, label in CONTRAST_OPTIONS:
+            self.contrast_mode.addItem(label, mode)
+        contrast_index = self.contrast_mode.findData(config.contrast_mode)
+        self.contrast_mode.setCurrentIndex(max(0, contrast_index))
+        self.contrast_mode.setToolTip("Choose row striping and contrast level for lists and tables")
+        general.addRow("Contrast", self.contrast_mode)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -173,14 +191,26 @@ class SettingsDialog(QDialog):
 
         self.tabs = QTabWidget()
         for title, form in (("General", general), ("Updates", updates), ("Advanced", advanced)):
-            page = QWidget()
-            page.setLayout(form)
-            self.tabs.addTab(page, title)
+            content = QWidget()
+            content.setLayout(form)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidget(content)
+            self.tabs.addTab(scroll, title)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.tabs)
         layout.addWidget(buttons)
-        self.resize(640, 320)
+        factor = max(1.0, config.text_scale / 100.0)
+        width = int(round(640 * min(factor, 1.4)))
+        height = int(round(400 * min(factor, 1.55)))
+        screen = self.screen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            width = min(width, max(480, area.width() - 80))
+            height = min(height, max(320, area.height() - 80))
+        self.resize(width, height)
 
     def _sync_start_in_tray(self, _checked: bool = False) -> None:
         self.start_in_tray.setEnabled(
@@ -201,9 +231,6 @@ class SettingsDialog(QDialog):
     def _toggle_token(self, checked: bool) -> None:
         mode = QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
         self.token.setEchoMode(mode)
-
-    def _sync_auto_scan_enabled(self, text: str) -> None:
-        self.auto_scan.setEnabled(bool(text.strip()))
 
     def _open_github_token_page(self) -> None:
         open_web_url(GITHUB_NEW_TOKEN_URL, self)
@@ -246,3 +273,5 @@ class SettingsDialog(QDialog):
         config.auto_refresh_catalog = self.auto_refresh_catalog.isChecked()
         if self.use_tray.isEnabled():
             config.use_tray = self.use_tray.isChecked()
+        config.text_scale = int(self.text_scale.currentData())
+        config.contrast_mode = str(self.contrast_mode.currentData())

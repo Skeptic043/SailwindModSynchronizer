@@ -71,7 +71,7 @@ The setting only affects Sailwind, and it's harmless for the plain game: **Launc
 |---|---|
 | App data (packs, downloads, settings, logs) | `~/.local/share/SailwindModSynchronizer` (or `$XDG_DATA_HOME/SailwindModSynchronizer`); override with `SAILWIND_MOD_SYNC_HOME` |
 | Sailwind's saves | Inside Sailwind's Proton prefix: `steamapps/compatdata/1764530/pfx/drive_c/users/steamuser/AppData/LocalLow/Raw Lion Workshop/Sailwind`. The app checks every Steam library, since the prefix isn't always in the same library as the game. |
-| BepInEx log for a pack | **Tools → Open Latest Log** |
+| BepInEx log for a pack | **Tools → Open latest log** |
 
 **Backup → Backup saves** and **Restore saves** find the Proton saves automatically.
 
@@ -91,9 +91,9 @@ Sailwind's own **Play** button in Steam uses whatever the app set up last: after
 ## Troubleshooting
 
 - **The app closes right away when started from Steam.** The library entry probably points at the `SailwindModSynchronizer` binary. Point it at `sailwind-mod-sync` instead.
-- **Sailwind starts, but no mods load.** Check that Sailwind has the launch option above, or that the Proton setting is on (**Settings → Advanced → Proton** shows **Remove Proton setting** when it is). Then open the pack's log with **Tools → Open Latest Log**: if BepInEx ran, it lists every mod it loaded.
+- **Sailwind starts, but no mods load.** Check that Sailwind has the launch option above, or that the Proton setting is on (**Settings → Advanced → Proton** shows **Remove Proton setting** when it is). Then open the pack's log with **Tools → Open latest log**: if BepInEx ran, it lists every mod it loaded.
 - **The app says Sailwind wasn't found.** Start Sailwind from Steam once, then set the game folder in **Settings** if it still isn't detected.
-- **Asking for help.** **File → Export Logs…** saves the useful logs in a zip. Steam IDs, Steam names and your home folder are removed from the copies, so it's safe to share.
+- **Asking for help.** **File → Export logs…** saves the useful logs in a zip. Steam IDs, Steam names and your home folder are removed from the copies, so it's safe to share.
 
 ## Known limitations
 

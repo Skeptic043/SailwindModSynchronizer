@@ -68,7 +68,8 @@ class ImportPluginsDialog(QDialog):
         layout.addWidget(hint)
         layout.addLayout(form)
         layout.addWidget(buttons)
-        self.setFixedSize(620, 180)
+        self.setMinimumWidth(480)
+        self.resize(620, 180)
 
     def _browse(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Select plugins folder", self._path.text().strip())

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from sailwind_mod_sync.models import LibraryEntry, ModPack, display_mod_name
+from sailwind_mod_sync.ui.appearance import apply_view_contrast, refresh_table_row_heights
 from sailwind_mod_sync.ui.links import repo_or_find_button
 from sailwind_mod_sync.ui.tables import (
     enable_column_resize,
@@ -73,6 +74,10 @@ class LibraryView(QWidget):
         top.addWidget(prune)
         layout.addLayout(top)
         layout.addWidget(self.table)
+
+    def apply_appearance(self, contrast_mode: str, text_scale: int) -> None:
+        apply_view_contrast(self.table, contrast_mode)
+        refresh_table_row_heights(self.table, text_scale)
 
     def set_entries(
         self,

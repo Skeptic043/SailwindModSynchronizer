@@ -47,6 +47,7 @@ def test_windows_run_value_round_trips(installed, monkeypatch) -> None:
 
     test_key = r"Software\SailwindModSynchronizerTests\Run"
     monkeypatch.setattr(autostart, "RUN_KEY", test_key)
+    monkeypatch.setattr(autostart, "STARTUP_APPROVED_KEY", r"Software\SailwindModSynchronizerTests\StartupApproved")
     monkeypatch.setattr(sys, "executable", str(installed / "Sailwind Mod Sync.exe"))
     try:
         assert autostart.read_startup() == (False, False)

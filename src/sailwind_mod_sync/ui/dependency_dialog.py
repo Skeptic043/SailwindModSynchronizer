@@ -2,18 +2,37 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QMessageBox, QWidget
 
 from sailwind_mod_sync.packs.dependencies import DependencyPlan
 
 
 def dependency_lines(plan: DependencyPlan, display_name: Callable[[str], str]) -> list[str]:
-    """Return one line per mod ``plan`` needs, saying what adding it does."""
-    return (
-        [f"• {display_name(guid)}" for guid in plan.download]
-        + [f"• {display_name(guid)} (needs a newer version)" for guid in plan.update]
-        + [f"• {guid} (not in the catalog)" for guid in plan.missing]
-    )
+    lines = [f"Disable standalone {p.name} {p.standalone_version}. "
+             f"{display_name(p.owner)} includes {p.name} {p.bundled_version}." for p in plan.disable.values()]
+    for guid in dict.fromkeys(plan.download + plan.update + plan.enable + plan.missing):
+        if guid in plan.missing:
+            action = "Missing"
+        elif guid in plan.fetch:
+            size = plan.fetch[guid].size
+            action = f"Download {size / 1048576:.2f} MB" if size else "Download (size unknown)"
+        elif guid in plan.cached:
+            action = "Update from library" if guid in plan.update else "Add from library"
+        elif guid in plan.enable:
+            action = "Enable"
+        else:
+            action = "Add"
+        if guid in plan.enable and action != "Enable":
+            action += " and enable"
+        line = f"{action} · {display_name(guid)} {plan.versions.get(guid, '')}".strip()
+        if guid in plan.deferred:
+            line += f" ({plan.deferred[guid]})"
+        lines.append(line)
+        for r in plan.reasons.get(guid, []):
+            minimum = f" ≥ {r.minimum_version}" if r.minimum_version else ""
+            lines.append(f"    {display_name(r.owner)} requires {r.guid}{minimum}")
+    return [line for problem in [*plan.notes, *plan.problems] for line in problem.splitlines()] + lines
 
 
 def _joined(names: list[str]) -> str:
@@ -71,27 +90,68 @@ def ask_dependencies(
 
     After an import there is nothing to cancel, so the choice is only Add or Skip.
     """
-    actionable = bool(plan.download or plan.update)
-    text = f"{name} needs these mods:\n\n" + "\n".join(dependency_lines(plan, display_name))
-    if plan.missing:
-        text += "\n\nMods that aren't in the catalog have to be added by hand."
-    box = QMessageBox(QMessageBox.Icon.Question, "Required mods", text, QMessageBox.StandardButton.NoButton, parent)
+    actionable = bool(plan.disable or plan.download or plan.update or plan.enable) and not plan.problems
+    if plan.departing and plan.missing:
+        actionable = False
+    lines = dependency_lines(plan, display_name)
+    box = QMessageBox(QMessageBox.Icon.Question, "Check dependencies", "", QMessageBox.StandardButton.NoButton, parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    text = name + "\n\n" + "\n".join(lines[:12])
+    if len(lines) > 12:
+        text += "\n… See Details for the full list."
+        box.setDetailedText("\n".join(lines))
+    box.setText(text)
+    single = (len(plan.disable) == 1 and not plan.departing and not plan.problems and not plan.notes and not plan.missing
+              and not (plan.download or plan.update or plan.enable or plan.fetch))
+    if single:
+        plugin = next(iter(plan.disable.values()))
+        version = plugin.standalone_version
+        owner = display_name(plugin.owner)
+        if plugin.standalone_hash == plugin.bundled_hash:
+            message = f"Standalone and bundled versions of {plugin.name} ({version}) detected."
+            box.setInformativeText(f"{owner} includes an identical copy.")
+        else:
+            message = (f"Standalone {plugin.name} ({version}) and bundled {plugin.name} "
+                       f"({plugin.bundled_version}) detected.")
+            box.setInformativeText(f"{owner} includes the newer version.")
+        box.setText(message + "\n\nDisable standalone?")
+    elif plan.problems:
+        box.setInformativeText("After making changes, run Tools → Check dependencies again.")
+    elif plan.fetch:
+        box.setInformativeText("Download to the library for inspection? Review again before changing the pack.")
+    elif plan.missing:
+        box.setInformativeText("Missing requirements must be supplied manually.")
+    if plan.notes and actionable:
+        box.setInformativeText(" ".join(filter(None, [
+            "The changes don't fix the problems listed first.", box.informativeText(),
+        ])))
     if imported and not actionable:
         box.setDefaultButton(box.addButton("Close", QMessageBox.ButtonRole.RejectRole))
         box.exec()
         return False
-    add = box.addButton("Add", QMessageBox.ButtonRole.AcceptRole)
-    skip = None
-    if actionable:
-        box.setInformativeText("Add them?" if imported else "Add them too?")
-        skip = box.addButton("Skip", QMessageBox.ButtonRole.RejectRole if imported else QMessageBox.ButtonRole.NoRole)
+    label = "Download and inspect" if plan.fetch else "Apply changes"
+    if single:
+        label = f"Disable {plugin.name}".replace("&", "&&")
+    elif len(plan.disable) > 1 and not (plan.download or plan.update or plan.enable):
+        label = "Disable standalone copies"
+    add = box.addButton(label, QMessageBox.ButtonRole.AcceptRole) if actionable else None
+    skip_label = "Keep as is" if imported else "Continue without changes"
+    if plan.departing:
+        skip_label = "Review dependents"
+    elif single:
+        skip_label = "Keep both"
+    skip = box.addButton(skip_label, QMessageBox.ButtonRole.NoRole)
     cancel = None if imported else box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-    box.setDefaultButton(add)
+    if add and plan.deferred and not plan.fetch:
+        consent = QCheckBox("Allow the listed paused or skipped updates this time", box)
+        box.setCheckBox(consent)
+        add.setEnabled(False)
+        consent.toggled.connect(add.setEnabled)
+    box.setDefaultButton(cancel or skip)
     box.setEscapeButton(cancel or skip)
     box.exec()
-    clicked = box.clickedButton()
-    if clicked is add:
-        return actionable
-    if clicked is skip:
+    if add and box.clickedButton() is add:
+        return True
+    if cancel is None or box.clickedButton() is skip:
         return False
     return None

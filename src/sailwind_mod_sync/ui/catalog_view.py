@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -17,7 +17,10 @@ from PySide6.QtWidgets import (
 from sailwind_mod_sync.catalog.custom import is_hidden, same_repo, source_key
 from sailwind_mod_sync.catalog.github import repo_short_name
 from sailwind_mod_sync.catalog.mvc import find_entry
+from sailwind_mod_sync.catalog.release_index import parse_utc
 from sailwind_mod_sync.models import CatalogEntry, ModPack, PinnedMod, update_target
+from sailwind_mod_sync.ui.appearance import apply_view_contrast, refresh_table_row_heights
+from sailwind_mod_sync.ui.library_view import format_size
 from sailwind_mod_sync.ui.links import repo_button
 from sailwind_mod_sync.ui.tables import (
     ColumnLayout,
@@ -29,12 +32,13 @@ from sailwind_mod_sync.ui.tables import (
     version_sort_key,
 )
 
-NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN = range(6)
+NAME_COLUMN, SOURCE_COLUMN, GUID_COLUMN, LATEST_COLUMN, STATUS_COLUMN, ACTIONS_COLUMN, REPO_COLUMN, DATE_COLUMN, SIZE_COLUMN = range(9)
 _SOURCE_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class CatalogView(QWidget):
     install_requested = Signal(str, str)
+    bundle_requested = Signal(str)
     remove_custom_requested = Signal(str, str)
     hide_requested = Signal(str, str)
     details_requested = Signal(str, str)
@@ -44,6 +48,7 @@ class CatalogView(QWidget):
         self._entries: list[CatalogEntry] = []
         self._entries_by_key: dict[str, CatalogEntry] = {}
         self._pack: ModPack | None = None
+        self._bundles = {}
         self._prereleases = False
         self._hidden: set[str] = set()
         self._revealed_key = ""
@@ -65,11 +70,26 @@ class CatalogView(QWidget):
         )
         self.add_repo_clicked = add_repo.clicked
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Name", "Source", "GUID", "Latest", "Status", ""])
-        enable_column_resize(self.table, [180, 170, 240, 90, 140, 260])
+        self.table = QTableWidget(0, 9)
+        self.table.setHorizontalHeaderLabels([
+            "Name", "Source", "GUID", "Latest", "Status", "Pack", "Repository", "Last updated", "Size",
+        ])
+        metrics = self.table.fontMetrics()
+        pack_width = max(112, metrics.horizontalAdvance("Switch source") + 28)
+        repo_width = max(165, metrics.horizontalAdvance("Open GitHub in browser") + 28)
+        date_width = max(120, metrics.horizontalAdvance("Last updated") + 36)
+        size_width = max(84, metrics.horizontalAdvance("999.9 MB") + 28)
+        enable_column_resize(self.table, [180, 155, 210, 100, 135, pack_width, repo_width, date_width, size_width])
+        header = self.table.horizontalHeader()
+        header.moveSection(header.visualIndex(DATE_COLUMN), header.visualIndex(STATUS_COLUMN))
+        header.moveSection(header.visualIndex(SIZE_COLUMN), header.visualIndex(STATUS_COLUMN))
         enable_column_sort(self.table, default_column=NAME_COLUMN)
-        self.columns = ColumnLayout(self.table, locked={NAME_COLUMN, ACTIONS_COLUMN})
+        self.columns = ColumnLayout(
+            self.table,
+            locked={NAME_COLUMN, ACTIONS_COLUMN},
+            previous_counts=(6, 8),
+            default_hidden={SIZE_COLUMN},
+        )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setToolTip("Double-click a mod for details")
@@ -77,6 +97,7 @@ class CatalogView(QWidget):
         self.table.customContextMenuRequested.connect(self._show_table_context_menu)
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.installEventFilter(self)
 
         top = QHBoxLayout()
         top.addWidget(self._filter, 1)
@@ -101,8 +122,47 @@ class CatalogView(QWidget):
         self._entries = entries
         self._entries_by_key = {source_key(entry): entry for entry in entries}
         self._pack = pack
+        self._bundles = {}
         self._hidden = {key for key in (hidden_guids or []) if key}
         self._apply_filter()
+
+    def set_bundles(self, inventory, names) -> None:
+        bundles = inventory.children()
+        self._providers = inventory.providers()
+        if not bundles and not self._bundles:
+            return
+        self._bundles = {}
+        for guid, plugins in bundles.items():
+            for plugin in plugins:
+                self._bundles.setdefault(plugin.guid.casefold(), []).append((guid, names.get(guid, guid), plugin.version))
+        selected = self._key_at_row(self.table.currentRow())
+        self._apply_filter()
+        self.table.setCurrentCell(self._row_for_key(selected), NAME_COLUMN)
+
+    def _same_package(self, entry: CatalogEntry, owner: str) -> bool:
+        # A local import may use a companion plugin as the pin for the same release.
+        pin = self._pack.find_mod(owner) if self._pack else None
+        return bool(pin and shares_package_folder(entry, pin))
+
+    def _included(self, entry: CatalogEntry):
+        keys = [g.casefold() for g in [entry.primary_guid, *entry.guids]]
+        key = next((g for g in keys if g in self._bundles), "")
+        copies = self._bundles.get(key, [])
+        if not copies or not self._pack:
+            return None
+        active = [c for c in copies if (pin := self._pack.find_mod(c[0])) and pin.enabled]
+        owner, name, version = (active or copies)[0]
+        enabled = [p for p in self._providers[key] if p.enabled]
+        duplicate = len(enabled) > 1
+        if enabled and not active:
+            return None
+        if not duplicate and self._same_package(entry, owner):
+            status = "In pack" if active else "In pack (disabled)"
+            return owner, status, f"Installed as {name}. View the full bundle in Pack.", bool(active)
+        status = "Duplicate plugin" if duplicate else f"Included with {name}"
+        if not active:
+            status += " (disabled)"
+        return owner, status, f"{name} includes version {version}. View it in the Pack tab.", bool(active)
 
     def _apply_filter(self) -> None:
         query = self._filter.text().strip().lower()
@@ -112,12 +172,9 @@ class CatalogView(QWidget):
             for entry in self._entries
             if _entry_matches_filter(entry, query)
             and not is_hidden(entry, self._hidden)
-            and not (hide_in_pack and _pinned_from_entry(entry, self._pack) is not None)
+            and not (hide_in_pack and (_pinned_from_entry(entry, self._pack) is not None
+                                       or ((bundle := self._included(entry)) and bundle[3])))
         ]
-        in_pack_bg = _in_pack_row_background(self.table)
-        palette = self.table.palette()
-        revealed_bg = palette.color(QPalette.ColorRole.Highlight)
-        revealed_fg = palette.color(QPalette.ColorRole.HighlightedText)
         self._syncing_table = True
         try:
             with sorting_paused(self.table):
@@ -139,32 +196,77 @@ class CatalogView(QWidget):
                     latest_key = (0 if entry.available else 1, version_sort_key(entry.latest_raw))
                     self.table.setItem(index, LATEST_COLUMN, sortable_item(latest, latest_key))
                     status = _catalog_status(entry, self._pack, prereleases=self._prereleases)
-                    self.table.setItem(index, STATUS_COLUMN, sortable_item(status))
-                    self.table.setItem(index, ACTIONS_COLUMN, sortable_item(""))
-                    actions = self._row_actions(entry)
-                    self.table.setCellWidget(index, ACTIONS_COLUMN, actions)
-                    if key == self._revealed_key:
-                        _paint_row(self.table, index, revealed_bg, actions, revealed_fg)
-                    elif _pinned_from_entry(entry, self._pack) is not None:
-                        _paint_row(self.table, index, in_pack_bg, actions)
+                    bundle = self._included(entry)
+                    status_item = sortable_item(bundle[1] if bundle else status)
+                    if bundle:
+                        status_item.setToolTip(bundle[2])
+                    self.table.setItem(index, STATUS_COLUMN, status_item)
+                    published = parse_utc(entry.published_at)
+                    local = published.astimezone() if published else None
+                    date = sortable_item(local.strftime("%Y/%m/%d") if local else "—",
+                                         published.timestamp() if published else float("-inf"))
+                    date.setToolTip(
+                        f"{entry.latest_raw} published {local:%Y/%m/%d, %H:%M}" if local
+                        else "Release date unavailable. Try Tools → Check for mod updates."
+                    )
+                    self.table.setItem(index, DATE_COLUMN, date)
+                    size = entry.download_size if entry.download_size > 0 else 0
+                    size_item = sortable_item(format_size(size) if size else "—", size if size else -1)
+                    size_item.setToolTip(
+                        f"{entry.latest_raw} download size: {format_size(size)}" if size
+                        else "Download size unavailable. Try Tools → Check for mod updates."
+                    )
+                    self.table.setItem(index, SIZE_COLUMN, size_item)
+                    self._set_actions(index, entry)
+                self._paint_rows()
         finally:
             self._syncing_table = False
 
-    def _row_actions(self, entry: CatalogEntry) -> QWidget:
-        actions = QWidget()
-        actions_layout = QHBoxLayout(actions)
-        actions_layout.setContentsMargins(4, 0, 4, 0)
-        actions_layout.addWidget(repo_button(entry.repo, actions))
+    def _paint_rows(self) -> None:
+        """Color the revealed mod's row and the rows of mods in the pack."""
+        in_pack_bg = _in_pack_row_background(self.table)
+        palette = self.table.palette()
+        revealed_bg = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight)
+        revealed_fg = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.HighlightedText)
+        in_pack = {source_key(entry) for entry in self._entries if _pinned_from_entry(entry, self._pack) is not None}
+        for row in range(self.table.rowCount()):
+            key = self.table.item(row, NAME_COLUMN).data(_SOURCE_KEY_ROLE)
+            if key == self._revealed_key:
+                _paint_row(self.table, row, revealed_bg, revealed_fg)
+            elif key in in_pack:
+                _paint_row(self.table, row, in_pack_bg)
+
+    def _set_actions(self, row: int, entry: CatalogEntry) -> None:
         label, tip = catalog_pack_button(entry, self._pack, prereleases=self._prereleases)
-        button = QPushButton(label)
-        button.setEnabled(entry.available and self._pack is not None)
-        button.setToolTip("Select a ModPack first" if self._pack is None else tip)
-        button.clicked.connect(
-            lambda _=False, value=entry: self.install_requested.emit(value.primary_guid, value.repo)
-        )
-        actions_layout.addWidget(button)
-        self._enable_row_context_menu(actions, entry)
-        return actions
+        bundle = self._included(entry)
+        if bundle:
+            button = QPushButton("View")
+            button.setToolTip(bundle[2])
+            button.clicked.connect(lambda: self.bundle_requested.emit(bundle[0]))
+        else:
+            button = QPushButton(label)
+            button.setEnabled(entry.available and self._pack is not None)
+            button.setToolTip("Select a ModPack first" if self._pack is None else tip)
+            button.clicked.connect(
+                lambda _=False, value=entry: self.install_requested.emit(value.primary_guid, value.repo)
+            )
+        for column, control in ((ACTIONS_COLUMN, button), (REPO_COLUMN, repo_button(entry.repo))):
+            cell = QWidget()
+            layout = QHBoxLayout(cell)
+            layout.setContentsMargins(4, 0, 4, 0)
+            layout.addWidget(control)
+            self._enable_row_context_menu(cell, entry)
+            self.table.setItem(row, column, sortable_item(""))
+            self.table.setCellWidget(row, column, cell)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.table and event.type() == QEvent.Type.PaletteChange:
+            self._paint_rows()
+        return super().eventFilter(watched, event)
+
+    def apply_appearance(self, contrast_mode: str, text_scale: int) -> None:
+        apply_view_contrast(self.table, contrast_mode)
+        refresh_table_row_heights(self.table, text_scale)
 
     def reveal_mod(self, guid: str, repo: str = "") -> bool:
         target = _entry_for_mod(self._entries, guid, repo)
@@ -221,11 +323,10 @@ class CatalogView(QWidget):
         self._revealed_key = ""
         if row < 0:
             return
-        actions = self.table.cellWidget(row, ACTIONS_COLUMN)
-        _clear_row_paint(self.table, row, actions)
+        _clear_row_paint(self.table, row)
         entry = self._entries_by_key.get(key)
-        if entry is not None and _pinned_from_entry(entry, self._pack) is not None and actions is not None:
-            _paint_row(self.table, row, _in_pack_row_background(self.table), actions)
+        if entry is not None and _pinned_from_entry(entry, self._pack) is not None:
+            _paint_row(self.table, row, _in_pack_row_background(self.table))
 
     def _row_for_key(self, key: str) -> int:
         if not key:
@@ -271,11 +372,15 @@ class CatalogView(QWidget):
 
     def _menu_for_entry(self, entry: CatalogEntry) -> QMenu:
         menu = QMenu(self)
-        details = menu.addAction("Show Details")
+        details = menu.addAction("Show details")
         details.setToolTip("Open this mod's details, as double-clicking it does")
         details.triggered.connect(
             lambda _=False, value=entry: self.details_requested.emit(value.primary_guid, value.repo)
         )
+        bundle = self._included(entry)
+        if bundle and entry.available and not self._same_package(entry, bundle[0]):
+            install = menu.addAction("Choose standalone version…")
+            install.triggered.connect(lambda: self.install_requested.emit(entry.primary_guid, entry.repo))
         menu.addSeparator()
         if entry.custom:
             remove = menu.addAction("Remove from Catalog")
@@ -284,8 +389,8 @@ class CatalogView(QWidget):
                 lambda _=False, value=entry: self.remove_custom_requested.emit(value.primary_guid, value.repo)
             )
         else:
-            hide = menu.addAction("Hide Mod From Catalog")
-            hide.setToolTip("Hide this source of the mod from the Catalog tab. Restore it from Tools → Hidden Mods.")
+            hide = menu.addAction("Hide mod from Catalog")
+            hide.setToolTip("Hide this source of the mod from the Catalog tab. Restore it from Tools → Hidden mods.")
             hide.triggered.connect(
                 lambda _=False, value=entry: self.hide_requested.emit(value.primary_guid, value.repo)
             )
@@ -310,7 +415,7 @@ def catalog_pack_button(entry: CatalogEntry, pack: ModPack | None, *, prerelease
             f"The pack has this mod from {repo_short_name(pinned.repo)}. "
             f"Choose a version from {repo_short_name(entry.repo)} to use instead.",
         )
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    if pinned.offered_update(entry, prereleases=prereleases):
         return (
             "Update",
             "A newer version is available. Choose a version to download and pin on the pack.",
@@ -319,6 +424,10 @@ def catalog_pack_button(entry: CatalogEntry, pack: ModPack | None, *, prerelease
         "In pack",
         f"Already in the pack at {pinned.version_raw or pinned.version}. Click to choose a different version.",
     )
+
+
+def shares_package_folder(entry: CatalogEntry, pin: PinnedMod) -> bool:
+    return bool(same_repo(pin.repo, entry.repo) and set(pin.plugin_folders).intersection(entry.plugin_folders))
 
 
 def _pinned_for_entry(entry: CatalogEntry, pack: ModPack | None) -> PinnedMod | None:
@@ -350,7 +459,10 @@ def _catalog_status(entry: CatalogEntry, pack: ModPack | None, *, prereleases: b
         return "Custom" if entry.custom else "Available"
     if not _pinned_from_source(entry, pinned):
         return "Other source in pack"
-    if update_target(entry, pinned.version, prereleases=prereleases):
+    target = update_target(entry, pinned.version, prereleases=prereleases)
+    if status := pinned.deferral(target):
+        return f"{status} · {pinned.version}"
+    if target:
         return "Update"
     return f"Installed {pinned.version}"
 
@@ -367,11 +479,14 @@ def _entry_matches_filter(entry: CatalogEntry, query: str) -> bool:
 
 
 def _in_pack_row_background(widget: QWidget) -> QColor:
-    base = widget.palette().color(QPalette.ColorRole.Base)
-    tint = base.lighter(118)
-    if tint == base:
-        tint = base.darker(104)
-    return tint
+    palette = widget.palette()
+    group = QPalette.ColorGroup.Active
+    base = palette.color(group, QPalette.ColorRole.Base)
+    text = palette.color(group, QPalette.ColorRole.Text)
+    accent = palette.color(group, QPalette.ColorRole.Highlight)
+    # Blend towards text as well as the theme accent so even black and white bases change.
+    channels = zip(base.getRgb()[:3], text.getRgb()[:3], accent.getRgb()[:3])
+    return QColor(*((41 * bg + 6 * fg + 3 * highlight) // 50 for bg, fg, highlight in channels))
 
 
 def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> CatalogEntry | None:
@@ -386,21 +501,20 @@ def _entry_for_mod(entries: list[CatalogEntry], guid: str, repo: str = "") -> Ca
     return None
 
 
-def _clear_row_paint(table: QTableWidget, row: int, actions: QWidget | None) -> None:
+def _clear_row_paint(table: QTableWidget, row: int) -> None:
     for column in range(table.columnCount()):
         item = table.item(row, column)
         if item is not None:
             item.setData(Qt.ItemDataRole.BackgroundRole, None)
             item.setData(Qt.ItemDataRole.ForegroundRole, None)
-    if actions is not None:
-        actions.setAutoFillBackground(False)
+        if cell := table.cellWidget(row, column):
+            cell.setAutoFillBackground(False)
 
 
 def _paint_row(
     table: QTableWidget,
     row: int,
     color: QColor,
-    actions: QWidget,
     text: QColor | None = None,
 ) -> None:
     brush = QBrush(color)
@@ -411,7 +525,8 @@ def _paint_row(
             item.setBackground(brush)
             if text_brush is not None:
                 item.setForeground(text_brush)
-    actions.setAutoFillBackground(True)
-    palette = actions.palette()
-    palette.setColor(QPalette.ColorRole.Window, color)
-    actions.setPalette(palette)
+        if cell := table.cellWidget(row, column):
+            cell.setAutoFillBackground(True)
+            palette = cell.palette()
+            palette.setColor(QPalette.ColorRole.Window, color)
+            cell.setPalette(palette)

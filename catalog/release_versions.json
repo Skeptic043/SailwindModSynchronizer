@@ -798,5 +798,55 @@
     "guid": "com.couladin.SmartLanterns",
     "repo": "https://github.com/siskyn/Sailwind_SmartLanterns",
     "version": "0.0.4"
+  },
+  {
+    "guid": "vikingdmike.booksandpaints",
+    "repo": "https://github.com/Viking-D-Mike/BooksAndPaints",
+    "version": "v1.1.0"
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.gallusholdfix",
+    "repo": "https://github.com/Dixiecapt/Gallus-Refit",
+    "version": "v1.6.4"
+  },
+  {
+    "guid": "com.skeptic043.sailwind.modprofiler",
+    "repo": "https://github.com/Skeptic043/Sailwind-Mod-Profiler",
+    "version": "v0.2.8"
+  },
+  {
+    "guid": "com.kingcam16.realisticskies",
+    "repo": "https://github.com/FluffyJesus/Realistic-Skies",
+    "version": "2.3.0F-5.1"
+  },
+  {
+    "guid": "hu.lampoilisland.hordo",
+    "repo": "https://github.com/UnpaidNPC-SD/cape-mercy",
+    "version": "v0.8.1"
+  },
+  {
+    "guid": "dixiecapt.dispatchcutter",
+    "repo": "https://github.com/Dixiecapt/The-Starling",
+    "version": "v0.18.0-beta"
+  },
+  {
+    "guid": "com.sailwind.coffeeinbottle",
+    "repo": "https://github.com/kygj42-alt/CoffeeInBottleMod",
+    "version": "coffee1.0.0"
+  },
+  {
+    "guid": "com.diamondminer99.shipblueprints",
+    "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
+    "version": "v0.1.1"
+  },
+  {
+    "guid": "com.johngilb.blackbox",
+    "repo": "https://github.com/JohnGilb/SailwindBlackBox",
+    "version": "0.1.0"
+  },
+  {
+    "guid": "com.johngilb.sailwindperformance",
+    "repo": "https://github.com/JohnGilb/SailwindPerformance",
+    "version": "1.3.1"
   }
 ]

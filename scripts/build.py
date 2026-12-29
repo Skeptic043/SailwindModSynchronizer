@@ -128,12 +128,32 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"Missing icon PNG: {PNG_ICON}")
 
     _ensure_build_deps()
+    _check_runtime_deps()
     write_ico(PNG_ICON, ICO_ICON)
     if os.name != "nt":
         return _main_linux(args)
     if exe_in_use(DIST_DIR / f"{EXE_NAME}.exe"):
         raise SystemExit(f"{EXE_NAME}.exe is running from {DIST_DIR}. Close it and build again.")
     clear_readonly(BUILD_DIR, DIST_DIR)
+    BUILD_DIR.mkdir(exist_ok=True)
+    preview_repos = {
+        "https://github.com/Viking-D-Mike/BooksAndPaints",
+        "https://github.com/Dixiecapt/Gallus-Refit",
+        "https://github.com/Skeptic043/Sailwind-Mod-Profiler",
+        "https://github.com/FluffyJesus/Realistic-Skies",
+        "https://github.com/UnpaidNPC-SD/cape-mercy",
+        "https://github.com/Dixiecapt/The-Starling",
+        "https://github.com/kygj42-alt/CoffeeInBottleMod",
+        "https://github.com/DiamondMiner99/sailwind-blueprints",
+        "https://github.com/JohnGilb/SailwindBlackBox",
+        "https://github.com/JohnGilb/SailwindPerformance",
+    }
+    for source, dest in (("ModList.json", "preview.json"), ("release_versions.json", "versions.json")):
+        rows = json.loads((REPO_ROOT / "catalog" / source).read_text(encoding="utf-8"))
+        preview = [row for row in rows if row["repo"] in preview_repos]
+        if {row["repo"] for row in preview} != preview_repos:
+            raise SystemExit(f"Missing preview entries in {source}")
+        (BUILD_DIR / dest).write_text(json.dumps(preview), encoding="utf-8")
     _run_pyinstaller(windowed=not args.console, clean=args.release)
 
     exe = DIST_DIR / f"{EXE_NAME}.exe"
@@ -141,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"PyInstaller did not produce {exe}")
 
     shutil.copy2(ICO_ICON, DIST_DIR / "icon.ico")
+    shutil.copy2(REPO_ROOT / "LICENSE", DIST_DIR / "LICENSE.txt")
+    copy_notices(DIST_DIR / "licenses")
     print(f"Built {exe}")
 
     if args.sign:
@@ -259,6 +281,16 @@ def _ensure_build_deps() -> None:
         )
 
 
+def _check_runtime_deps() -> None:
+    try:
+        import py7zr  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "py7zr is missing from this Python environment; .7z imports would fail in the build. "
+            "Install project dependencies (for example: pip install \"py7zr>=1.1\")."
+        ) from exc
+
+
 def write_ico(png_path: Path, ico_path: Path) -> Path:
     from PIL import Image
 
@@ -279,12 +311,33 @@ def _app_version() -> str:
     return "0.0.0"
 
 
+def copy_notices(dest: Path) -> None:
+    from importlib.metadata import distribution
+
+    shutil.copytree(REPO_ROOT / "licenses", dest, dirs_exist_ok=True)
+    shutil.copy2(Path(sys.base_prefix) / "LICENSE.txt", dest / "Python.txt")
+    for package in (
+        "anyio", "brotli", "certifi", "dnfile", "h11", "httpcore", "httpx", "idna", "inflate64",
+        "multivolumefile", "packaging", "pefile", "psutil", "py7zr", "pybcj", "pycryptodome",
+        "pyinstaller", "pyppmd", "setuptools", "texttable", "typing_extensions",
+    ):
+        dist = distribution(package)
+        for item in dist.files or ():
+            if item.name.lower().startswith(("license", "copying", "notice")):
+                target = dest / f"{package}-{dist.version}" / str(item)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item.locate(), target)
+
+
 def zip_dist(source: Path, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         dest.unlink()
     with ZipFile(dest, "w", compression=ZIP_DEFLATED) as archive:
         for path in sorted(source.rglob("*")):
+            # PyInstaller collects these optional Qt plugins even for a widgets-only app.
+            if path.name.lower() in {"qtvirtualkeyboardplugin.dll", "qt6virtualkeyboard.dll", "qpdf.dll", "qt6pdf.dll"}:
+                continue
             if path.is_file():
                 archive.write(path, path.relative_to(source).as_posix())
     return dest
@@ -517,6 +570,9 @@ def pyinstaller_args(*, windowed: bool, clean: bool) -> list[str]:
             str(REPO_ROOT / "src" / "sailwind_mod_sync" / "__main__.py"),
         ]
     )
+    if os.name == "nt":
+        for name in ("preview.json", "versions.json"):
+            args.extend(["--add-data", f"{BUILD_DIR / name}{add_data_sep}."])
     for module in QT_EXCLUDES:
         args.extend(["--exclude-module", module])
     return args

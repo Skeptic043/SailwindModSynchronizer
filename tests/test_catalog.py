@@ -81,6 +81,25 @@ def test_merge_splits_distinct_mods_in_one_repo() -> None:
     assert by_guid["com.dizzy.sailwind.calendar"].latest_version == "0.2.0"
 
 
+def test_merge_catalog_keeps_each_repository_version_of_a_forked_mod() -> None:
+    guid = "com.kingcam16.realisticskies"
+    original = "https://github.com/KingCam77/Realistic-Skies"
+    fork = "https://github.com/FluffyJesus/Realistic-Skies"
+    entries = merge_catalog(
+        [{"guid": guid, "repo": original}, {"guid": guid, "repo": fork}],
+        [
+            {"guid": guid, "repo": original, "version": "V2.3.0"},
+            {"guid": guid, "repo": fork.lower(), "version": "2.3.0F-5.1"},
+        ],
+    )
+    by_repo = {entry.repo: entry.latest_raw for entry in entries}
+    assert by_repo == {original: "V2.3.0", fork: "2.3.0F-5.1"}
+    # Version lists without repositories still apply to every source of the GUID.
+    assert {entry.latest_raw for entry in merge_catalog(
+        [{"guid": guid, "repo": original}, {"guid": guid, "repo": fork}], [{"guid": guid, "version": "V2.3.0"}],
+    )} == {"V2.3.0"}
+
+
 def test_merge_catalog_reads_name_folders_and_inline_version() -> None:
     entries = merge_catalog(
         [

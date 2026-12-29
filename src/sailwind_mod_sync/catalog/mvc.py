@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
+from pathlib import Path
 
-from sailwind_mod_sync.catalog.custom import load_custom_catalog, merge_with_custom, overlay_entries, same_repo
+from sailwind_mod_sync.catalog.custom import load_custom_catalog, merge_with_custom, overlay_entries, repo_key, same_repo
 from sailwind_mod_sync.catalog.plugin_names import PluginNames, load_plugin_names, name_entries
 from sailwind_mod_sync.catalog.scanned import apply_scanned_versions, load_scanned_versions
 from sailwind_mod_sync.constants import (
@@ -51,7 +53,22 @@ def refresh_catalog(
 
 def build_catalog(paths: AppPaths, shared: list[CatalogEntry], custom: list[CatalogEntry]) -> list[CatalogEntry]:
     """Merge the shared and custom entries and apply the release versions update scans found."""
-    return apply_scanned_versions(merge_with_custom(shared, custom), load_scanned_versions(paths))
+    from sailwind_mod_sync.catalog.github import cached_release_date, cached_release_size
+    from sailwind_mod_sync.library.special_mods import release_asset_hints
+
+    entries = apply_scanned_versions(merge_with_custom(shared, custom), load_scanned_versions(paths))
+    for entry in entries:
+        if entry.latest_raw and not entry.published_at:
+            entry.published_at = cached_release_date(paths, entry.repo, entry.latest_raw)
+        if entry.latest_raw and not entry.download_size:
+            entry.download_size = cached_release_size(
+                paths,
+                entry.repo,
+                entry.latest_raw,
+                entry.primary_guid,
+                extra_hints=(*release_asset_hints(entry.primary_guid), *entry.plugin_folders),
+            )
+    return entries
 
 
 def load_mvc_entries(paths: AppPaths) -> list[CatalogEntry]:
@@ -76,7 +93,13 @@ def shared_catalog(
 ) -> list[CatalogEntry]:
     """Return the ``mvc`` entries plus the ``supplemental`` entries they do not cover, with names no catalog gives
     taken from ``supplemental`` or from the mods' recorded plugin names."""
-    return overlay_entries(name_entries(mvc, supplemental, names), name_entries(supplemental, [], names))
+    entries = overlay_entries(name_entries(mvc, supplemental, names), name_entries(supplemental, [], names))
+    # Keep the preview additions out of the shared on-disk catalog. Live entries win.
+    if entries and hasattr(sys, "_MEIPASS"):
+        root = Path(sys._MEIPASS)
+        preview = merge_catalog(_read_json_list(root / "preview.json"), _read_json_list(root / "versions.json"))
+        entries = overlay_entries(entries, preview)
+    return entries
 
 
 def load_cached_catalog(paths: AppPaths) -> list[CatalogEntry] | None:
@@ -88,14 +111,18 @@ def load_cached_catalog(paths: AppPaths) -> list[CatalogEntry] | None:
 
 
 def merge_catalog(mod_list: list, versions: list) -> list[CatalogEntry]:
+    # A fork can keep its original's GUID, so a version listed with the same repository wins over the GUID alone.
     version_by_guid: dict[str, str] = {}
+    version_by_source: dict[tuple[str, str], str] = {}
     for item in versions:
         if not isinstance(item, dict):
             continue
         guid = str(item.get("guid") or "").strip()
         raw = item.get("version")
         if guid:
-            version_by_guid[guid] = "" if raw is None else str(raw).strip()
+            text = "" if raw is None else str(raw).strip()
+            version_by_guid[guid] = text
+            version_by_source[(guid, repo_key(str(item.get("repo") or "")))] = text
 
     by_key: dict[tuple[str, str], dict] = {}
     families_for_repo: dict[str, set[str]] = {}
@@ -123,7 +150,7 @@ def merge_catalog(mod_list: list, versions: list) -> list[CatalogEntry]:
                 text = str(folder).strip()
                 if text and text not in bucket["plugin_folders"]:
                     bucket["plugin_folders"].append(text)
-        raw = version_by_guid.get(guid)
+        raw = version_by_source.get((guid, repo_key(repo)), version_by_guid.get(guid))
         if raw is None:
             inline = str(item.get("version") or "").strip()
             raw = inline or None

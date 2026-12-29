@@ -1,0 +1,13 @@
+This build uses Qt, PySide6 and Shiboken 6.11.2 under the GNU Lesser General Public License version 3.
+Copyright The Qt Company Ltd and other contributors. See LGPL-3.0.txt, which includes GPL-3.0.
+The shared libraries in _internal can be replaced with compatible builds. You may modify them and
+reverse engineer the application to debug those modifications.
+
+Qt source and build instructions
+https://download.qt.io/archive/qt/6.11/6.11.2/single/
+https://doc.qt.io/qt-6/windows-building.html
+PySide6 and Shiboken source and build instructions
+https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.11.2
+https://doc.qt.io/qtforpython-6/building_from_source/index.html
+Python package sources are available at https://pypi.org/project/ using the package names and
+versions in the accompanying folders. Python's license file includes third-party notices.

@@ -61,6 +61,7 @@ class DiscoveredPlugin:
     source: str = ""
     declared_identity: bool = False
     declared_version: bool = False
+    plugin_folder: str = ""
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,7 @@ def discover_local_file(
     path: Path,
     catalog: list[CatalogEntry] | None = None,
     hints: tuple[str, ...] = (),
+    *, for_catalog: bool = False,
 ) -> list[DiscoveredPlugin]:
     catalog = catalog or []
     path = path.resolve()
@@ -143,9 +145,10 @@ def discover_local_file(
         if unit is None:
             return []
         _refine_local_identity(unit, path)
+        unit.plugin_folder = path.stem
         return [unit]
     if suffix == ".zip":
-        return _discover_zip(path, catalog, hints=hints)
+        return _discover_zip(path, catalog, hints=hints, for_catalog=for_catalog)
     raise ValueError(f"Unsupported file type: {path.suffix}. Use a .dll or .zip.")
 
 
@@ -532,8 +535,11 @@ def _discover_zip(
     path: Path,
     catalog: list[CatalogEntry],
     hints: tuple[str, ...] = (),
+    *, for_catalog: bool = False,
 ) -> list[DiscoveredPlugin]:
     from sailwind_mod_sync.library.extract import (
+        NoPluginDlls,
+        normalize_plugin_archive,
         _find_bepinex_folders,
         _safe_extract,
         _strip_junk,
@@ -543,12 +549,21 @@ def _discover_zip(
     archive_hints = (path.stem,) + hints
     with tempfile.TemporaryDirectory(prefix="sms-import-") as tmp:
         root = Path(tmp) / "extracted"
-        root.mkdir()
-        _safe_extract(path, root)
-        _strip_junk(root)
-        source = _unwrap_single_root(root)
-        plugins, _patchers = _find_bepinex_folders(source)
-        scan = scan_plugins_dir(plugins or source, catalog=catalog, hints=archive_hints)
+        if for_catalog:
+            # Use the same folder names as installation, including wrapped DLLs and renamed containers.
+            try:
+                normalize_plugin_archive(path, root)
+            except NoPluginDlls:
+                return []  # Releases can also contain documentation or assets.
+            source = root
+        else:
+            root.mkdir()
+            _safe_extract(path, root)
+            _strip_junk(root)
+            source = _unwrap_single_root(root)
+            plugins, _patchers = _find_bepinex_folders(source)
+            source = plugins or source
+        scan = scan_plugins_dir(source, catalog=catalog, hints=archive_hints)
         if scan.skipped_plugins:
             if len(scan.skipped_errors) == 1 and not scan.discovered and scan.skipped_errors[0].candidates:
                 err = scan.skipped_errors[0]
@@ -587,6 +602,8 @@ def _discover_zip(
                     unit.guid = extra.guid
                     unit.repo = extra.repo or unit.repo
             _refine_local_identity(unit, path)
+            if for_catalog:
+                unit.plugin_folder = unit.plugin_paths[0].name
             unit.plugin_paths = [path]
             unit.source = str(path)
             refined.append(unit)

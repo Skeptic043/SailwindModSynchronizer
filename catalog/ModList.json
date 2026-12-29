@@ -950,7 +950,7 @@
   {
     "guid": "com.swan.ship",
     "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
-    "name": "Swan",
+    "name": "Swan & Cygnet",
     "plugin_folders": ["Swan"]
   },
   {
@@ -958,5 +958,65 @@
     "repo": "https://github.com/siskyn/Sailwind_SmartLanterns",
     "name": "Smart Lanterns",
     "plugin_folders": ["Smart_Lanterns"]
+  },
+  {
+    "guid": "vikingdmike.booksandpaints",
+    "repo": "https://github.com/Viking-D-Mike/BooksAndPaints",
+    "name": "Books & Paints",
+    "plugin_folders": ["BibliotecaMod"]
+  },
+  {
+    "guid": "com.dixiecapt.sailwind.gallusholdfix",
+    "repo": "https://github.com/Dixiecapt/Gallus-Refit",
+    "name": "Gallus Refit",
+    "plugin_folders": ["GallusRefitSupportPatch"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.modprofiler",
+    "repo": "https://github.com/Skeptic043/Sailwind-Mod-Profiler",
+    "name": "Sailwind Mod Profiler",
+    "plugin_folders": ["SailwindModProfiler"]
+  },
+  {
+    "guid": "com.kingcam16.realisticskies",
+    "repo": "https://github.com/FluffyJesus/Realistic-Skies",
+    "name": "Fluffy's Realistic Skies",
+    "plugin_folders": ["RealisticSkies"]
+  },
+  {
+    "guid": "hu.lampoilisland.hordo",
+    "repo": "https://github.com/UnpaidNPC-SD/cape-mercy",
+    "name": "Cape Mercy",
+    "plugin_folders": ["LampOilIsland"]
+  },
+  {
+    "guid": "dixiecapt.dispatchcutter",
+    "repo": "https://github.com/Dixiecapt/The-Starling",
+    "name": "The Starling",
+    "plugin_folders": ["DispatchCutter"]
+  },
+  {
+    "guid": "com.sailwind.coffeeinbottle",
+    "repo": "https://github.com/kygj42-alt/CoffeeInBottleMod",
+    "name": "Coffee In Bottle & Kettle 10",
+    "plugin_folders": ["CoffeeInBottleMod"]
+  },
+  {
+    "guid": "com.diamondminer99.shipblueprints",
+    "repo": "https://github.com/DiamondMiner99/sailwind-blueprints",
+    "name": "Ship Blueprints",
+    "plugin_folders": ["ShipBlueprints"]
+  },
+  {
+    "guid": "com.johngilb.blackbox",
+    "repo": "https://github.com/JohnGilb/SailwindBlackBox",
+    "name": "Black Box",
+    "plugin_folders": ["BlackBox"]
+  },
+  {
+    "guid": "com.johngilb.sailwindperformance",
+    "repo": "https://github.com/JohnGilb/SailwindPerformance",
+    "name": "Sailwind Performance",
+    "plugin_folders": ["SailwindPerformance"]
   }
 ]

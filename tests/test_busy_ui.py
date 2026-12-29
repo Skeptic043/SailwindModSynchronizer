@@ -53,7 +53,7 @@ def test_busy_dialog_shows_status_text() -> None:
 def test_repo_button_opens_github_url() -> None:
     app = QApplication.instance() or QApplication([])
     button = repo_button("https://github.com/NANDbrew/StickyFix")
-    assert button.text() == "Open GitHub in Browser"
+    assert button.text() == "Open GitHub in browser"
     assert button.isEnabled()
     assert button.toolTip() == "https://github.com/NANDbrew/StickyFix"
     missing = repo_button("")
@@ -228,15 +228,15 @@ def test_catalog_context_menu_removes_custom_entry() -> None:
         builtin = view._menu_for_entry(_shown_entry(view, "com.example.mod"))
         assert builtin is not None
         assert [action.text() for action in builtin.actions() if not action.isSeparator()] == [
-            "Show Details", "Hide Mod From Catalog"
+            "Show details", "Hide mod from Catalog"
         ]
         menu = view._menu_for_entry(_shown_entry(view, "com.example.custom"))
         assert menu is not None
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Show Details", "Remove from Catalog"]
+        assert items == ["Show details", "Remove from Catalog"]
         details: list[tuple[str, str]] = []
         view.details_requested.connect(lambda guid, repo: details.append((guid, repo)))
-        next(action for action in menu.actions() if action.text() == "Show Details").trigger()
+        next(action for action in menu.actions() if action.text() == "Show details").trigger()
         assert details == [("com.example.custom", "https://github.com/example/custom")]
         next(action for action in menu.actions() if action.text() == "Remove from Catalog").trigger()
         assert removed == [("com.example.custom", "https://github.com/example/custom")]
@@ -257,7 +257,7 @@ def test_catalog_hides_builtin_entry_from_context_menu() -> None:
         )
         menu = view._menu_for_entry(_shown_entry(view, "com.example.mod"))
         assert menu is not None
-        next(action for action in menu.actions() if action.text() == "Hide Mod From Catalog").trigger()
+        next(action for action in menu.actions() if action.text() == "Hide mod from Catalog").trigger()
         assert hidden == [("com.example.mod", "https://github.com/example/mod")]
         view.set_data(
             [_catalog_entry("com.example.mod"), _catalog_entry("com.example.other")],
@@ -278,7 +278,7 @@ def test_hidden_mods_dialog_unhides_selected() -> None:
     shown: list[str] = []
     dialog.unhide_requested.connect(shown.append)
     try:
-        assert dialog.windowTitle() == "Hidden Mods"
+        assert dialog.windowTitle() == "Hidden mods"
         assert dialog.mods.count() == 2
         assert not dialog.unhide.isEnabled()
         dialog.mods.setCurrentRow(0)
@@ -890,6 +890,7 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
         assert window.windowTitle().startswith("Sailwind Mod Synchronizer")
         assert [window.tabs.tabText(index) for index in range(window.tabs.count())] == [
             "Pack",
+            "Config",
             "Catalog",
         ]
         downloads_menu = next(
@@ -902,12 +903,15 @@ def test_help_menu_has_check_for_updates(paths: AppPaths) -> None:
             "Manage downloads…",
             "Check for mod updates",
             "",
-            "Open AppData",
-            "Open Plugins Folder",
-            "Open Config Folder",
-            "Open Latest Log",
+            "Check dependencies",
+            "Pack event history",
             "",
-            "Hidden Mods",
+            "Open AppData",
+            "Open plugins folder",
+            "Open config folder",
+            "Open latest log",
+            "",
+            "Hidden mods",
             "",
             "Clear cache…",
         ]
@@ -963,7 +967,7 @@ def test_file_and_view_menus(paths: AppPaths, monkeypatch) -> None:
             "",
             "Import mod file…",
             "Import game plugins",
-            "Export Logs…",
+            "Export logs…",
             "",
             "Quit",
         ]
@@ -1223,15 +1227,16 @@ def test_pack_view_shows_associate_when_repo_missing() -> None:
     try:
         view.set_pack(pack, [], {"local.stickyfix"})
         labels = [button.text() for button in view.findChildren(QPushButton)]
-        assert "Add Repository" not in labels
+        assert "Add repository" not in labels
         assert "GitHub" not in labels
         menu = view._menu_for_guid("local.stickyfix")
         assert menu is not None
+        menu.removeAction(next(action for action in menu.actions() if action.text() == "History"))
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Add Repository", "Import", "Remove"]
+        assert items == ["Add repository", "Import", "Edit config", "Remove"]
         found: list[str] = []
         view.find_repo_requested.connect(found.append)
-        next(action for action in menu.actions() if action.text() == "Add Repository").trigger()
+        next(action for action in menu.actions() if action.text() == "Add repository").trigger()
         assert found == ["local.stickyfix"]
     finally:
         view.deleteLater()
@@ -1263,9 +1268,10 @@ def test_pack_view_context_menu_moves_github_off_row(monkeypatch) -> None:
         assert labels == ["Update", "Remove"]
         menu = view._menu_for_guid("com.example.mod")
         assert menu is not None
+        menu.removeAction(next(action for action in menu.actions() if action.text() == "History"))
         items = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert items == ["Open GitHub in Browser", "Show in Catalog", "Update", "Remove"]
-        github = next(action for action in menu.actions() if action.text() == "Open GitHub in Browser")
+        assert items == ["Open GitHub in browser", "Show in Catalog", "Update", "Skip version v1.2.0", "Pause updates", "Edit config", "Remove"]
+        github = next(action for action in menu.actions() if action.text() == "Open GitHub in browser")
         update = next(action for action in menu.actions() if action.text() == "Update")
         assert update.isEnabled()
         github.trigger()
@@ -1549,7 +1555,7 @@ def test_catalog_lists_each_source_and_offers_switching() -> None:
         rows = {
             view.table.item(row, 1).text(): (
                 view.table.item(row, 4).text(),
-                view.table.cellWidget(row, 5).findChildren(QPushButton)[1],
+                view.table.cellWidget(row, 5).findChild(QPushButton),
             )
             for row in range(view.table.rowCount())
         }
@@ -1558,7 +1564,7 @@ def test_catalog_lists_each_source_and_offers_switching() -> None:
         rows = {
             view.table.item(row, 1).text(): (
                 view.table.item(row, 4).text(),
-                view.table.cellWidget(row, 5).findChildren(QPushButton)[1],
+                view.table.cellWidget(row, 5).findChild(QPushButton),
             )
             for row in range(view.table.rowCount())
         }
@@ -1876,3 +1882,46 @@ def test_file_conflicts_are_asked_on_the_gui_thread(window, pump_until, monkeypa
     assert results == [set(conflicts)]
     assert window._resolve_file_conflicts(conflicts) == set()
     assert on_gui_thread == [True, True]
+
+
+def test_installed_tint_stands_out_on_light_and_dark_palettes():
+    from PySide6.QtGui import QColor, QPalette
+
+    app = QApplication.instance() or QApplication([])
+    view = CatalogView()
+    pack = ModPack(id="p", name="Pack", mods=[PinnedMod("example.mod", "1.0")])
+    for base, text in [(255, 0), (45, 255), (24, 230), (0, 255)]:
+        palette = view.table.palette()
+        palette.setColor(QPalette.ColorRole.Base, QColor(base, base, base))
+        palette.setColor(QPalette.ColorRole.Text, QColor(text, text, text))
+        view.table.setPalette(palette)
+        view.set_data([_catalog_entry("example.mod")], pack)
+        tint = view.table.item(0, 0).background().color().lightness()
+        assert 22 <= abs(tint - base) <= 46
+        assert abs(tint - text) >= 140
+    view.deleteLater()
+    app.processEvents()
+
+
+def test_cancelling_deferred_update_on_cached_pin_shows_no_warning(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from sailwind_mod_sync.manager import ChangeCancelled
+
+    _app, win = window
+    pack = win.manager.packs.create("Cached")
+    win.manager.packs.upsert_mod(pack.id, PinnedMod("example.mod", "1.0.0"))
+    win._reload_packs(select_id=pack.id)
+    assert win.current_pack_id() == pack.id
+    warnings = []
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args))
+    monkeypatch.setattr(win.manager.library, "has_mod", lambda guid, key: guid == "example.mod" and key == "2.0.0")
+
+    def cancel(*args, **kwargs):
+        calls.append(args[:3])
+        raise ChangeCancelled("Kept deferred version")
+
+    monkeypatch.setattr(win.manager, "set_pack_mod_version", cancel)
+    win._set_pack_mod_version("example.mod", "2.0.0", "v2.0.0")
+    assert calls == [(pack.id, "example.mod", "2.0.0")]
+    assert warnings == []

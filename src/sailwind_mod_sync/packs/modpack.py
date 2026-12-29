@@ -6,6 +6,11 @@ import logging
 import re
 import shutil
 import zipfile
+from uuid import uuid4
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
 
 from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION, DEFAULT_PACK_NAME
@@ -31,9 +36,39 @@ class BulkRollbackError(RuntimeError):
     """An incomplete mod change retained recovery files for the user."""
 
 
+@dataclass
+class _ChangeGroup:
+    pack_id: str
+    stack: ExitStack
+    identifier: str = field(default_factory=lambda: uuid4().hex)
+    markers: set[Path] = field(default_factory=set)
+    after_commit: list[Callable[[], None]] = field(default_factory=list)
+
+
 class PackStore:
     def __init__(self, paths: AppPaths) -> None:
         self.paths = paths
+        self._group = ContextVar("pack_changes", default=None)
+
+    @contextmanager
+    def changes(self, pack_id: str):
+        """Keep each mod's existing rollback scope open until the whole selection succeeds."""
+        current = self._group.get()
+        if current is not None:
+            if current.pack_id != pack_id:
+                raise ValueError("Cannot mix profiles in a dependency review")
+            yield current
+            return
+        self.check_recovery(pack_id)
+        with ExitStack() as stack:
+            group = _ChangeGroup(pack_id, stack)
+            token = self._group.set(group)
+            try:
+                yield group
+            finally:
+                self._group.reset(token)
+        for record in group.after_commit:
+            record()
 
     def list_packs(self) -> list[ModPack]:
         packs: list[ModPack] = []
@@ -70,7 +105,9 @@ class PackStore:
         return self.pack_dir(pack_id) / PACK_FILENAME
 
     def recovery_path(self, pack_id: str) -> Path | None:
+        group = self._group.get()
         return next((marker for marker in self.pack_dir(pack_id).glob(".bulk-*/recovery-required.txt")
+                     if group is None or marker not in group.markers
                      if not (marker.parent / "recovery-resolved.txt").exists()), None)
 
     def check_recovery(self, pack_id: str) -> None:
@@ -142,8 +179,10 @@ class PackStore:
         self.save(pack)
         return pack
 
-    def remove_mod(self, pack_id: str, guid: str) -> ModPack:
+    def remove_mod(self, pack_id: str, guid: str, *, names: dict[str, str] | None = None) -> ModPack:
         from sailwind_mod_sync.library.special_mods import tied_pack_guids
+        from sailwind_mod_sync.models import display_mod_name
+        from sailwind_mod_sync.packs.history import PackHistoryEntry, record_pack_history_batch, utc_timestamp
 
         pack = self.get(pack_id)
         removing = tied_pack_guids(pack, (guid,)) or {guid}
@@ -155,6 +194,26 @@ class PackStore:
 
             plugins = self.plugins_dir(pack_id)
             pack_dir = self.pack_dir(pack_id)
+            stamp = utc_timestamp()
+            labels = names or {}
+            history_entries: list[PackHistoryEntry] = []
+            for target in targets:
+                mod_name = labels.get(target.guid) or display_mod_name(
+                    target.guid,
+                    plugin_folders=list(target.plugin_folders),
+                    repo=target.repo,
+                )
+                history_entries.append(
+                    PackHistoryEntry(
+                        timestamp=stamp,
+                        action="removed",
+                        guid=target.guid,
+                        mod_name=mod_name,
+                        from_version=target.version_raw or target.version,
+                    )
+                )
+            # The pack is already saved, so record this even if a locked file stops the cleanup below.
+            record_pack_history_batch(pack_dir, history_entries)
             for target in targets:
                 remove_plugin_folders(plugins, target.plugin_folders)
                 drop_record(pack_dir, target.guid)
@@ -163,7 +222,7 @@ class PackStore:
     def export_json(self, pack_id: str, dest: Path) -> Path:
         pack = self.get(pack_id)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(json.dumps(pack.to_dict(), indent=2) + "\n", encoding="utf-8")
+        dest.write_text(_shared_manifest(pack), encoding="utf-8")
         return dest
 
     def export_bundle(
@@ -184,7 +243,7 @@ class PackStore:
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(PACK_FILENAME, json.dumps(pack.to_dict(), indent=2) + "\n")
+            zf.writestr(PACK_FILENAME, _shared_manifest(pack))
             if include_context and pack.bepinex and library.has_bepinex(pack.bepinex):
                 bx_zip = library.bepinex_zip_path(pack.bepinex)
                 if bx_zip.exists():
@@ -216,6 +275,10 @@ class PackStore:
 
     def import_manifest(self, payload: dict) -> ModPack:
         incoming = ModPack.from_dict(payload)
+        for mod in incoming.mods:
+            # Another player's skipped or paused updates are theirs to keep.
+            mod.skipped_version = ""
+            mod.updates_paused = False
         if not incoming.name:
             incoming.name = incoming.id or "Imported"
         incoming.id = self._unique_id(slugify(incoming.name) or incoming.id or "imported")
@@ -373,3 +436,12 @@ def _copy_record(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, dirs_exist_ok=True)
     except OSError as exc:
         log.warning("Could not copy install record %s -> %s: %s", src, dst, exc)
+
+
+def _shared_manifest(pack: ModPack) -> str:
+    """The pack's manifest without the player's own skipped or paused updates."""
+    data = pack.to_dict()
+    for mod in data["mods"]:
+        mod.pop("skipped_version", None)
+        mod.pop("updates_paused", None)
+    return json.dumps(data, indent=2) + "\n"

@@ -78,3 +78,30 @@ def test_save_and_load_catalog_refresh_settings(paths: AppPaths) -> None:
     loaded = load_config(paths)
     assert loaded.auto_refresh_catalog is False
     assert loaded.last_catalog_refresh == "2026-10-05T08:00:00+00:00"
+
+
+def test_save_and_load_appearance_settings(paths: AppPaths) -> None:
+    defaults = load_config(paths)
+    assert defaults.text_scale == 100
+    assert defaults.contrast_mode == "standard"
+
+    save_config(paths, AppConfig(text_scale=130, contrast_mode="high"))
+    loaded = load_config(paths)
+    assert loaded.text_scale == 130
+    assert loaded.contrast_mode == "high"
+
+    paths.config_file.write_text(
+        json.dumps({"text_scale": 120, "contrast_mode": "ALTERNATING"}),
+        encoding="utf-8",
+    )
+    snapped = load_config(paths)
+    assert snapped.text_scale == 115
+    assert snapped.contrast_mode == "alternating"
+
+    paths.config_file.write_text(
+        json.dumps({"text_scale": True, "contrast_mode": "unknown"}),
+        encoding="utf-8",
+    )
+    fallback = load_config(paths)
+    assert fallback.text_scale == 100
+    assert fallback.contrast_mode == "standard"

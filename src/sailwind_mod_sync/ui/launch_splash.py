@@ -87,7 +87,11 @@ class LaunchSplash(QDialog):
             icon.setPixmap(pix)
 
         self._heading = QLabel(heading)
-        self._heading.setStyleSheet("font-size: 16px; font-weight: 600;")
+        heading_font = self._heading.font()
+        if heading_font.pointSizeF() > 0:
+            heading_font.setPointSizeF(round(heading_font.pointSizeF() * 1.35, 2))
+        heading_font.setBold(True)
+        self._heading.setFont(heading_font)
         self._heading.setWordWrap(True)
         self._status = QLabel(
             "Waiting for the Sailwind window…" if process is not None

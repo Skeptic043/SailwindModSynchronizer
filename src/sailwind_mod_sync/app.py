@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
+    from sailwind_mod_sync.ui.appearance import apply_appearance
     from sailwind_mod_sync.ui.main_window import MainWindow
 
     app = QApplication(argv or sys.argv)
@@ -34,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     if icon_file is not None:
         app.setWindowIcon(QIcon(str(icon_file)))
     manager = Manager()
+    apply_appearance(app, manager.config.text_scale, manager.config.contrast_mode)
     window = MainWindow(manager)
     if icon_file is not None:
         window.setWindowIcon(QIcon(str(icon_file)))

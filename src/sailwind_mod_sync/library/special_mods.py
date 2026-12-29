@@ -19,7 +19,10 @@ PLAYER_MODEL_PLUGIN_FOLDER = "SailwindPlayerModel"
 UUVR_GUID = "raicuparta.uuvr-legacy"
 UUVR_REPO = "https://github.com/Raicuparta/uuvr"
 HELMVR_GUID = "com.skeptic043.sailwind.helmvr"
-RELEASE_ASSET_HINTS = {UUVR_GUID: "uuvr-mono-legacy"}
+RELEASE_ASSET_HINTS = {
+    UUVR_GUID: "uuvr-mono-legacy",
+    "com.dixiecapt.sailwind.gallusholdfix": "thunderstore",
+}
 # Mods downloaded only for the mods that need them, by lowercase GUID; they never get catalog entries.
 UNLISTED_MOD_NAMES = {UUVR_GUID: "UUVR"}
 # Pairs of mods that cannot be used without one another: toggling or removing either always applies to both.

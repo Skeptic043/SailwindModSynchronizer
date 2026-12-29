@@ -4,16 +4,13 @@ import os
 import re
 from pathlib import Path
 
-from sailwind_mod_sync.constants import DEFAULT_GAME_PATH, GAME_EXE_NAME, STEAM_APP_ID
+from sailwind_mod_sync.constants import GAME_EXE_NAME, STEAM_APP_ID
 
 PATH_RE = re.compile(r'"path"\s+"([^"]+)"')
 
 
 def detect_game_path() -> Path | None:
     candidates: list[Path] = []
-    default = Path(DEFAULT_GAME_PATH)
-    if default.is_file() or (default / GAME_EXE_NAME).exists():
-        return _as_game_dir(default)
     steam_root = _steam_install_path()
     if steam_root:
         for library in _steam_libraries(steam_root):

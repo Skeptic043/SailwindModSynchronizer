@@ -1107,6 +1107,107 @@ RELEASE_LAYOUTS = [
             "Smart_Lanterns/Smart_Lanterns.dll",
         ),
     ),
+    (
+        "Viking-D-Mike/BooksAndPaints",
+        "vikingdmike.booksandpaints",
+        "v1.1.0",
+        "BooksAndPaints-1.1.0.zip",
+        (
+            "plugins/BibliotecaMod.dll",
+            "plugins/pintura_bundle",
+        ),
+    ),
+    (
+        "Dixiecapt/Gallus-Refit",
+        "com.dixiecapt.sailwind.gallusholdfix",
+        "v1.6.4",
+        "GallusRefit-1.6.4-thunderstore.zip",
+        (
+            "GallusHoldFix.dll",
+            "GallusRefitSupportPatch.dll",
+            "GallusTextures/band_elm.png",
+            "OldChronianReadable/gallus",
+            "OldChronianReadable/gallus.manifest",
+        ),
+    ),
+    (
+        "Skeptic043/Sailwind-Mod-Profiler",
+        "com.skeptic043.sailwind.modprofiler",
+        "v0.2.8",
+        "SailwindModProfiler-0.2.8.zip",
+        ("BepInEx/plugins/SailwindModProfiler/SailwindModProfiler.dll",),
+    ),
+    (
+        "FluffyJesus/Realistic-Skies",
+        "com.kingcam16.realisticskies",
+        "2.3.0F-5.1",
+        "RealisticSkies.zip",
+        (
+            "RealisticSkies/RealisticSkies.dll",
+            "RealisticSkies/realisticskies",
+            "RealisticSkies/realisticskies.manifest",
+            "RealisticSkies/realisticskies_assets",
+        ),
+    ),
+    (
+        "UnpaidNPC-SD/cape-mercy",
+        "hu.lampoilisland.hordo",
+        "v0.8.1",
+        "CapeMercy-0.8.1.zip",
+        (
+            "LampOilIsland/LampOilIsland.dll",
+            "LampOilIsland/CapeMercy/cm_ground.bin",
+            "LampOilIsland/CapeMercy/cm_chart.png",
+            "LampOilIsland/CREDITS.md",
+        ),
+    ),
+    (
+        "Dixiecapt/The-Starling",
+        "dixiecapt.dispatchcutter",
+        "v0.18.0-beta",
+        "TheStarling-0.18.0-thunderstore.zip",
+        (
+            "DispatchCutter.dll",
+            "dispatch",
+            "rowboat",
+            "CREDITS.txt",
+        ),
+    ),
+    (
+        "kygj42-alt/CoffeeInBottleMod",
+        "com.sailwind.coffeeinbottle",
+        "coffee1.0.0",
+        "CoffeeInBottleMod.zip",
+        ("CoffeeInBottleMod.dll",),
+    ),
+    (
+        "DiamondMiner99/sailwind-blueprints",
+        "com.diamondminer99.shipblueprints",
+        "v0.1.1",
+        "ShipBlueprints-v0.1.1.zip",
+        ("BepInEx/plugins/ShipBlueprints/ShipBlueprints.dll",),
+    ),
+    (
+        "JohnGilb/SailwindBlackBox",
+        "com.johngilb.blackbox",
+        "0.1.0",
+        "BlackBox.zip",
+        (
+            "BlackBox/BlackBox.dll",
+            "BlackBox/LICENSE.txt",
+            "BlackBox/README.md",
+        ),
+    ),
+    (
+        "JohnGilb/SailwindPerformance",
+        "com.johngilb.sailwindperformance",
+        "1.3.1",
+        "SailwindPerformance.zip",
+        (
+            "SailwindPerformance/LICENSE.txt",
+            "SailwindPerformance/SailwindPerformance.dll",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1122,6 +1223,10 @@ FIXED_PLUGIN_FOLDERS = {
 }
 
 RUNTIME_LAYOUT_FOLDERS = {
+    "Dixiecapt/The-Starling": "DispatchCutter",
+    "kygj42-alt/CoffeeInBottleMod": "CoffeeInBottleMod",
+    "Viking-D-Mike/BooksAndPaints": "BibliotecaMod",
+    "Dixiecapt/Gallus-Refit": "GallusRefitSupportPatch",
     "Viking-D-Mike/MusicMod": "LaudMod",
     "DogEggz01/ShipwrightTransportation": "ShipwrightAndTransport",
     "Dixiecapt/FurstMate": "FurstMate",
@@ -1150,13 +1255,12 @@ def _catalog_data():
 
 def test_supplemental_catalog_has_unique_matching_release_entries():
     mods, versions = _catalog_data()
-    mod_guids = [item["guid"] for item in mods]
-    version_guids = [item["guid"] for item in versions]
-    assert len(mod_guids) == len(set(mod_guids))
-    assert len(version_guids) == len(set(version_guids))
-    assert set(mod_guids) == set(version_guids)
-    repos = {item["guid"]: item["repo"] for item in mods}
-    assert all(item["repo"] == repos[item["guid"]] for item in versions)
+    # A fork may keep its original's GUID, so each source is a GUID and repository pair.
+    mod_sources = [(item["guid"], item["repo"]) for item in mods]
+    version_sources = [(item["guid"], item["repo"]) for item in versions]
+    assert len(mod_sources) == len(set(mod_sources))
+    assert len(version_sources) == len(set(version_sources))
+    assert set(mod_sources) == set(version_sources)
 
 
 def test_unavailable_or_obsolete_mods_are_not_listed():
@@ -1175,10 +1279,9 @@ def test_catalog_release_resolves_and_preserves_plugin_payload(
     tmp_path, monkeypatch, repo, guid, version_raw, asset_name, files
 ):
     entries = merge_catalog(*_catalog_data())
-    matching = [entry for entry in entries if guid in entry.guids]
+    matching = [entry for entry in entries if guid in entry.guids and entry.repo == f"https://github.com/{repo}"]
     assert len(matching) == 1
     entry = matching[0]
-    assert entry.repo == f"https://github.com/{repo}"
     assert entry.latest_raw == version_raw
     assert entry.available
 
@@ -1214,6 +1317,11 @@ def test_catalog_release_resolves_and_preserves_plugin_payload(
         "html_url": f"https://github.com/{repo}/releases/tag/{release_tag}",
         "assets": [{"name": asset_name, "browser_download_url": asset_url}],
     }
+
+    if repo == "Dixiecapt/Gallus-Refit":
+        # The manual ZIP splits the two plugins across folders. Offer it first to test selection.
+        manual_url = asset_url.replace("-thunderstore.zip", ".zip")
+        release_payload["assets"].insert(0, {"name": "GallusRefit-1.6.4.zip", "browser_download_url": manual_url})
 
     class ReleaseHttp:
         token = ""

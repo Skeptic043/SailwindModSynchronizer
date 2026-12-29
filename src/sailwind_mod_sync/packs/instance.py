@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Collection
 from pathlib import Path
 
+from sailwind_mod_sync.fileutil import remove_folder
 from sailwind_mod_sync.library.special_mods import is_mod_active
 from sailwind_mod_sync.library.store import LibraryStore
 from sailwind_mod_sync.models import ModPack, PinnedMod
@@ -52,9 +54,12 @@ def ensure_instance_bepinex(instance_dir: Path, bepinex_extracted: Path) -> Path
 
 def sync_pack_plugins(
     pack: ModPack, plugins_dir: Path, store: LibraryStore, pack_dir: Path,
-    resolve_conflicts: ConflictResolver | None = None,
+    resolve_conflicts: ConflictResolver | None = None, *, leave: Collection[str] = (),
 ) -> None:
-    """Bring each mod's folders to its pinned package, keeping files players and mods changed."""
+    """Bring each mod's folders to its pinned package, keeping files players and mods changed.
+
+    The mods in ``leave`` keep whatever is in their folders now.
+    """
     plugins_dir.mkdir(parents=True, exist_ok=True)
     baselines = load_baselines(pack_dir)
     mods = []
@@ -64,7 +69,7 @@ def sync_pack_plugins(
         available = store.has_mod(pinned.guid, key)
         extracted = store.mod_extracted(pinned.guid, key)
         folders = pinned.plugin_folders
-        active = is_mod_active(pack, pinned)
+        active = is_mod_active(pack, pinned) and pinned.guid not in leave
         if active and available:
             folders = pinned.plugin_folders or [p.name for p in extracted.iterdir() if p.is_dir()]
             folders = [folder for folder in folders if (extracted / folder).exists()]
@@ -76,16 +81,25 @@ def sync_pack_plugins(
         claims[pinned.guid] = (package_paths(extracted, folders) if available else set()) | {
             relpath.casefold() for relpath in (recorded.files if recorded is not None else ())
         }
+    named = {guid: set(paths) for guid, paths in claims.items()}
+    for pinned in pack.mods:
+        if pinned.guid in leave:
+            # Protect whatever is on disk, except files another mod names as its own.
+            others = set().union(*(paths for guid, paths in named.items() if guid != pinned.guid))
+            claims[pinned.guid] |= package_paths(plugins_dir, pinned.plugin_folders) - others
     # Two mods can ship the same path; the later one in the pack wins, as its files are applied last.
     shipped = [
-        package_paths(extracted, folders) if active and available else set()
-        for _pinned, _key, available, extracted, folders, _owned, active in mods
+        claims[pinned.guid] if pinned.guid in leave
+        else package_paths(extracted, folders) if active and available else set()
+        for pinned, _key, available, extracted, folders, _owned, active in mods
     ]
     plans: list[tuple[FilePlan, str | None]] = []
     for index, (pinned, key, available, extracted, folders, owned, active) in enumerate(mods):
         claimed = set().union(*(paths for guid, paths in claims.items() if guid != pinned.guid))
         superseded = set().union(*shipped[index + 1:])
         baseline = baselines.get(pinned.guid)
+        if pinned.guid in leave:
+            continue
         if not active:
             # BepInEx loads only DLLs, so edited and runtime files can stay for re-enabling.
             if baseline is None and available:
@@ -132,7 +146,7 @@ def install_pinned_into_plugins(pinned: PinnedMod, extracted: Path, plugins_dir:
         src = extracted / folder
         dst = plugins_dir / folder
         if dst.exists():
-            shutil.rmtree(dst)
+            remove_folder(dst)
         shutil.copytree(src, dst)
     return folders
 
@@ -143,4 +157,4 @@ def remove_plugin_folders(plugins_dir: Path, folders: list[str]) -> None:
     for folder in folders:
         target = plugins_dir / folder
         if target.exists():
-            shutil.rmtree(target)
+            remove_folder(target)

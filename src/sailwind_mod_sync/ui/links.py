@@ -136,7 +136,7 @@ def help_text_to_html(text: str) -> str:
 
 def repo_button(repo: str, parent: QWidget | None = None) -> QPushButton:
     page = repo_page_url(repo)
-    label = "Open GitLab in Browser" if page and "gitlab.com" in page.lower() else "Open GitHub in Browser"
+    label = "Open GitLab in browser" if page and "gitlab.com" in page.lower() else "Open GitHub in browser"
     button = QPushButton(label, parent)
     if not page:
         button.setEnabled(False)
@@ -155,7 +155,7 @@ def repo_or_find_button(
     page = repo_page_url(repo)
     if page:
         return repo_button(repo, parent)
-    button = QPushButton("Add Repository", parent)
+    button = QPushButton("Add repository", parent)
     button.setToolTip("Add a GitHub or GitLab repository URL, or pick a catalog entry")
     button.clicked.connect(lambda _=False: on_find())
     return button

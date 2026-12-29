@@ -192,6 +192,10 @@ class CatalogEntry:
     """True when no catalog names this mod and ``name`` comes from its plugin, repository or GUID."""
     prerelease_raw: str = ""
     """A GitHub prerelease newer than ``latest_raw``, as found by an update scan, or "" when there is none."""
+    published_at: str = ""
+    """Publication time of latest_raw, when supplied by the release host."""
+    download_size: int = 0
+    """Download size in bytes of the selected release asset for latest_raw, or 0 when unknown."""
 
     @property
     def guid_label(self) -> str:
@@ -208,6 +212,21 @@ class PinnedMod:
     enabled: bool = True
     plugin_folders: list[str] = field(default_factory=list)
     version_raw: str = ""
+    added_at: str = ""
+    updated_at: str = ""
+    skipped_version: str = ""
+    updates_paused: bool = False
+
+    def deferral(self, target: str) -> str:
+        if self.updates_paused:
+            return "Paused"
+        if target and self.skipped_version and version_key(target) == version_key(self.skipped_version):
+            return "Skipped"
+        return ""
+
+    def offered_update(self, entry: CatalogEntry | None, *, prereleases: bool) -> str:
+        target = update_target(entry, self.version, prereleases=prereleases)
+        return "" if self.deferral(target) else target
 
     def to_dict(self) -> dict:
         return {
@@ -215,8 +234,12 @@ class PinnedMod:
             "version": self.version,
             "repo": self.repo,
             "enabled": self.enabled,
+            "skipped_version": self.skipped_version,
+            "updates_paused": self.updates_paused,
             "plugin_folders": list(self.plugin_folders),
             "version_raw": self.version_raw,
+            "added_at": self.added_at,
+            "updated_at": self.updated_at,
         }
 
     @classmethod
@@ -231,8 +254,12 @@ class PinnedMod:
             version=stored_version(version, version_raw),
             repo=str(data.get("repo") or ""),
             enabled=bool(data.get("enabled", True)),
+            skipped_version=str(data.get("skipped_version") or ""),
+            updates_paused=data.get("updates_paused") is True,
             plugin_folders=[str(item) for item in folders],
             version_raw=version_raw,
+            added_at=str(data.get("added_at") or ""),
+            updated_at=str(data.get("updated_at") or ""),
         )
 
 
@@ -350,6 +377,8 @@ class ModDetails:
     required_mods: list[str] | None = None
     optional_mods: list[str] | None = None
     incompatible_mods: list[str] | None = None
+    included_plugins: list[str] = field(default_factory=list)
+    included_with: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -377,3 +406,4 @@ class RemoteRelease:
     html_url: str = ""
     body: str = ""
     prerelease: bool = False
+    published_at: str = ""

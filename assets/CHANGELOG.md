@@ -1,5 +1,15 @@
 # Change Log
 
+## 0.11.1rc33 (Unofficial Windows preview)
+
+- Edit and search mod settings in the new **Config** tab and copy settings between packs
+- Check mod metadata for missing dependencies, conflicts and duplicate plugins. See which mods include each plugin and review replacements before removing one
+- Skip a version or pause updates for a specific mod in each pack
+- See when you added or updated each mod and review other changes under **Tools → Pack event history**
+- See more mod information, including download sizes, and sort by release date
+- Adjust text size and contrast under **View**. Thanks to @Kemylar for the suggestion
+- Adding a repository keeps bundled plugins together and uses the correct folders. One failed mod no longer stops the whole pack check or update
+
 ## 0.11.0 (2026-12-14)
 
 - **Import Mod DLL/ZIP** also takes `.7z` and `.rar` files, and mods released on GitHub only as `.7z` or `.rar` can be installed and updated. RAR needs `bsdtar`, which Windows 10 (1803 and later), Windows 11 and SteamOS include; if it's missing, the app links to a help page.
