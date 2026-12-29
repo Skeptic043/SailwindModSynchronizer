@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 # A numeric core plus an optional suffix such as "F-4.1", "-beta.11" or "b2".
@@ -302,6 +302,16 @@ class ModPack:
         return None
 
 
+@dataclass(frozen=True)
+class Companion:
+    """Another mod found in a mod's download, in a plugin folder its catalog entry doesn't install."""
+
+    guid: str
+    name: str
+    version: str
+    folder: str
+
+
 @dataclass
 class ArtifactMeta:
     guid: str
@@ -313,6 +323,8 @@ class ArtifactMeta:
     filename: str
     plugin_folders: list[str] = field(default_factory=list)
     downloaded_at: str = ""
+    companions: list[Companion] | None = None
+    """Mods left out of the download, or None when it was unpacked before they were recorded."""
 
     def to_dict(self) -> dict:
         return {
@@ -325,6 +337,7 @@ class ArtifactMeta:
             "filename": self.filename,
             "plugin_folders": list(self.plugin_folders),
             "downloaded_at": self.downloaded_at,
+            "companions": None if self.companions is None else [asdict(item) for item in self.companions],
         }
 
     @classmethod
@@ -332,6 +345,7 @@ class ArtifactMeta:
         folders = data.get("plugin_folders") or []
         if not isinstance(folders, list):
             folders = []
+        companions = data.get("companions")
         version = str(data.get("version") or "")
         version_raw = str(data.get("version_raw") or "")
         return cls(
@@ -344,6 +358,10 @@ class ArtifactMeta:
             filename=str(data.get("filename") or ""),
             plugin_folders=[str(item) for item in folders],
             downloaded_at=str(data.get("downloaded_at") or ""),
+            companions=[
+                Companion(**{key: str(item.get(key) or "") for key in ("guid", "name", "version", "folder")})
+                for item in companions if isinstance(item, dict)
+            ] if isinstance(companions, list) else None,
         )
 
 

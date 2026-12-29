@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import tempfile
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
+from sailwind_mod_sync.catalog.custom import same_repo
 from sailwind_mod_sync.catalog.github import (
     GitHubDownloadError,
     download_release_asset,
@@ -18,24 +20,19 @@ from sailwind_mod_sync.catalog.github import (
 from sailwind_mod_sync.catalog.thunderstore import download_bepinex_pack, latest_bepinex_version
 from sailwind_mod_sync.constants import DEFAULT_BEPINEX_VERSION
 from sailwind_mod_sync.http_util import HttpClient, ProgressFn
-from sailwind_mod_sync.game.plugin_metadata import read_plugin_metadata
 from sailwind_mod_sync.library.archives import RarToolMissing, needs_repack, repack_as_zip
 from sailwind_mod_sync.library.extract import ExtractError, normalize_plugin_archive
 from sailwind_mod_sync.library.special_mods import (
-    COOP_GUID,
     FAIL_DOWNLOAD_ASSET,
     FAIL_DOWNLOAD_REPO,
     FAIL_DOWNLOAD_VERSION,
-    PLAYER_MODEL_GUID,
-    PLAYER_MODEL_PLUGIN_FOLDER,
-    PLAYER_MODEL_REPO,
     artifact_needs_refetch,
     is_fail_download_guid,
     known_repo_for,
     release_asset_hints,
 )
-from sailwind_mod_sync.library.store import LibraryStore
-from sailwind_mod_sync.models import ArtifactMeta, version_id
+from sailwind_mod_sync.library.store import LibraryStore, artifact_source
+from sailwind_mod_sync.models import ArtifactMeta, Companion
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +68,9 @@ def ensure_mod_artifact(
         cached = _reuse_or_filter_cache(store, guid, key, repo, plugin_folders)
         if cached is not None:
             return cached
+        sibling = _from_sibling_download(store, guid, key, repo, version, plugin_folders)
+        if sibling is not None:
+            return sibling
         if artifact_needs_refetch(store, guid, key):
             log.info("Cached %s %s is incomplete; re-fetching official zip", guid, key)
 
@@ -84,6 +84,9 @@ def ensure_mod_artifact(
     if cached is not None:
         log.info("Using cached artifact %s %s after release check", guid, key)
         return cached
+    sibling = _from_sibling_download(store, guid, key, repo, remote_version, plugin_folders)
+    if sibling is not None:
+        return sibling
 
     repo_name = repo.rstrip("/").split("/")[-1]
     hints = (*release_asset_hints(guid), *(plugin_folders or ()))
@@ -222,49 +225,54 @@ def _reuse_or_filter_cache(
     )
 
 
-def ensure_bundled_player_model(store: LibraryStore, coop_key: str) -> str | None:
-    """Return the library key of the Player Model that the Co-op artifact ``coop_key`` bundles.
+def ensure_companion(
+    store: LibraryStore, guid: str, key: str, companion: Companion, *, version: str, version_raw: str, repo: str,
+) -> str:
+    """Return the library key of ``companion`` from the download of ``guid`` ``key``, adding it to the library if needed.
 
-    The bundled copy becomes a Player Model artifact of the version its DLL declares, kept to its own plugin
-    folder, unless the library already has that version. Return None when the Co-op ZIP bundles none.
+    It gets a zip of its own folder only, so a large download isn't stored twice.
     """
-    coop = store.read_mod_meta(COOP_GUID, coop_key)
-    zip_path = store.mod_zip_path(COOP_GUID, coop_key, coop)
-    if coop is None or zip_path.suffix.lower() != ".zip" or not zip_path.is_file():
-        return None
-    with tempfile.TemporaryDirectory(prefix="sms-coop-") as tmp:
-        try:
-            folders = normalize_plugin_archive(zip_path, Path(tmp), keep_folders=[PLAYER_MODEL_PLUGIN_FOLDER])
-        except (zipfile.BadZipFile, ExtractError, OSError) as exc:
-            log.warning("Could not read the Player Model bundled with Co-op %s: %s", coop_key, exc)
-            return None
-        if [name.lower() for name in folders] != [PLAYER_MODEL_PLUGIN_FOLDER.lower()]:
-            return None
-        versions = {
-            plugin.version
-            for dll in (Path(tmp) / folders[0]).rglob("*.dll")
-            for plugin in read_plugin_metadata(dll).plugins
-            if plugin.guid.lower() == PLAYER_MODEL_GUID
-        }
-    if len(versions) != 1:
-        log.warning("Co-op %s bundles %s without one %s plugin; skipping it",
-                    coop_key, PLAYER_MODEL_PLUGIN_FOLDER, PLAYER_MODEL_GUID)
-        return None
-    version = version_id(versions.pop()) or ""
-    key = store.artifact_key(PLAYER_MODEL_GUID, version, PLAYER_MODEL_REPO)
-    if not store.has_mod(PLAYER_MODEL_GUID, key):
-        log.info("Adding Player Model %s from Co-op %s", version, coop_key)
-        store.ingest_mod_zip(
-            PLAYER_MODEL_GUID,
-            key,
-            zip_path,
-            version_raw=version,
-            repo=PLAYER_MODEL_REPO,
-            source_url=coop.source_url,
-            filename=zip_path.name,
-            keep_folders=[PLAYER_MODEL_PLUGIN_FOLDER],
+    own_key = store.artifact_key(companion.guid, version, repo)
+    if store.has_mod(companion.guid, own_key):
+        return own_key
+    meta = store.read_mod_meta(guid, key)
+    with tempfile.TemporaryDirectory(prefix="sms-companion-") as tmp:
+        root = Path(tmp) / "plugins"
+        folders = normalize_plugin_archive(
+            store.mod_zip_path(guid, key, meta), root, keep_folders=[companion.folder],
         )
-    return key
+        if folders != [companion.folder]:
+            raise ExtractError(f"{companion.folder} is no longer in the download of {guid} {key}")
+        log.info("Adding %s %s from the download of %s %s", companion.guid, version, guid, key)
+        store.ingest_plugin_paths(
+            companion.guid, own_key, [root / companion.folder], version_raw=version_raw, repo=repo,
+            source_url=meta.source_url if meta else "",
+        )
+    return own_key
+
+
+def _from_sibling_download(
+    store: LibraryStore, guid: str, key: str, repo: str, version: str, plugin_folders: list[str] | None,
+) -> ArtifactMeta | None:
+    """Take ``guid`` from the download of another mod in the same release, when the library has one."""
+    if store.has_mod(guid, key):
+        return None
+    wanted = {name.casefold() for name in plugin_folders or ()}
+    for path in store.paths.library_mods.glob("*/*/metadata.json"):
+        owner, owner_key = path.parent.parent.name, path.parent.name
+        meta = store.read_mod_meta(owner, owner_key)
+        if meta is None or meta.version != version or not same_repo(artifact_source(meta), repo):
+            continue
+        for companion in store.companions(owner, owner_key):
+            if companion.guid.casefold() == guid.casefold() and {companion.folder.casefold()} == wanted:
+                try:
+                    ensure_companion(store, owner, owner_key, replace(companion, guid=guid), version=version,
+                                     version_raw=meta.version_raw, repo=repo)
+                except (zipfile.BadZipFile, ExtractError, OSError) as exc:
+                    log.warning("Could not take %s from the download of %s: %s", guid, owner, exc)
+                    return None
+                return store.read_mod_meta(guid, key)
+    return None
 
 
 def _fetch_needed_release(http, store, repo, version, version_raw, progress):

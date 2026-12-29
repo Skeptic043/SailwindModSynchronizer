@@ -1,21 +1,43 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sailwind_mod_sync.catalog.custom import same_repo
 from sailwind_mod_sync.catalog.github import repo_short_name
-from sailwind_mod_sync.library.extract import extract_bepinex_pack, normalize_plugin_archive
+from sailwind_mod_sync.library.extract import ExtractError, extract_bepinex_pack, normalize_plugin_archive
 from sailwind_mod_sync.library.hashing import dir_size, sha256_file
-from sailwind_mod_sync.models import ArtifactMeta, LibraryEntry, PinnedMod, version_parts
+from sailwind_mod_sync.models import ArtifactMeta, Companion, LibraryEntry, PinnedMod, version_parts
 from sailwind_mod_sync.paths import AppPaths
 
 SOURCE_SEPARATOR = "@"
 _RELEASE_DOWNLOAD_HOSTS = ("https://github.com/", "https://gitlab.com/")
 _RELEASE_DOWNLOAD_MARKERS = ("/releases/download/", "/-/", "/uploads/")
+
+
+log = logging.getLogger(__name__)
+
+
+def _review_left_out(guid: str, companions: list[Companion]):
+    """Return a review for ``normalize_plugin_archive`` that adds other mods to ``companions`` and keeps support DLLs."""
+    # scan_plugins imports this package.
+    from sailwind_mod_sync.game.scan_plugins import inspect_left_out_folder
+
+    def review(root: Path, names: list[str]) -> list[str]:
+        needed = []
+        for name in names:
+            plugin, support = inspect_left_out_folder(root / name)
+            if support:
+                needed.append(name)
+            elif plugin is not None and plugin.guid.casefold() != guid.casefold():
+                companions.append(Companion(plugin.guid, plugin.name, plugin.version, name))
+        return needed
+    return review
 
 
 def artifact_source(meta: ArtifactMeta) -> str:
@@ -165,8 +187,10 @@ class LibraryStore:
         digest = sha256_file(stored)
         (directory / "sha256").write_text(digest + "\n", encoding="utf-8")
         extracted = self.mod_extracted(guid, version)
+        companions: list[Companion] = []
         folders = normalize_plugin_archive(
             stored, extracted, keep_folders=keep_folders, patchers_dest=self.mod_patchers(guid, version),
+            review_left_out=_review_left_out(guid, companions),
         )
         meta = ArtifactMeta(
             guid=guid,
@@ -178,9 +202,32 @@ class LibraryStore:
             filename=stored_name,
             plugin_folders=folders,
             downloaded_at=datetime.now(timezone.utc).isoformat(),
+            companions=companions,
         )
         self.write_mod_meta(meta, version)
         return meta
+
+    def companions(self, guid: str, version: str) -> list[Companion]:
+        """Return the other mods in the artifact's download, unpacking its zip once if none were recorded."""
+        meta = self.read_mod_meta(guid, version)
+        if meta is None:
+            return []
+        if meta.companions is None:
+            found: list[Companion] = []
+            zip_path = self.mod_zip_path(guid, version, meta)
+            if zip_path.is_file():
+                with tempfile.TemporaryDirectory(prefix="sms-companions-") as tmp:
+                    try:
+                        normalize_plugin_archive(
+                            zip_path, Path(tmp), keep_folders=meta.plugin_folders,
+                            review_left_out=_review_left_out(guid, found),
+                        )
+                    except (zipfile.BadZipFile, ExtractError, OSError) as exc:
+                        log.warning("Could not look for other mods in %s: %s", zip_path, exc)
+                        return []
+            meta.companions = found
+            self.write_mod_meta(meta, version)
+        return meta.companions
 
     def ingest_plugin_paths(
         self,
@@ -225,6 +272,7 @@ class LibraryStore:
             filename=zip_path.name,
             plugin_folders=folders,
             downloaded_at=datetime.now(timezone.utc).isoformat(),
+            companions=[],
         )
         self.write_mod_meta(meta, version)
         return meta

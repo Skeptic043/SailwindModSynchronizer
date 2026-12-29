@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sailwind_mod_sync.catalog.github import GitHubDownloadError
 from sailwind_mod_sync.http_util import HttpClient, HttpError
-from sailwind_mod_sync.library.download import ensure_bundled_player_model, ensure_mod_artifact
+from sailwind_mod_sync.library.download import ensure_companion, ensure_mod_artifact
 from sailwind_mod_sync.library.special_mods import (
     COOP_GUID,
     COOP_REPO,
@@ -157,7 +157,9 @@ def test_coop_release_splits_into_coop_and_player_model_artifacts(paths: AppPath
         version="0.6.0", version_raw="v0.6.0", plugin_folders=["SailwindCoop"],
     )
 
-    key = ensure_bundled_player_model(store, "0.6.0")
+    [companion] = store.companions(COOP_GUID, "0.6.0")
+    key = ensure_companion(store, COOP_GUID, "0.6.0", companion, version=companion.version,
+                           version_raw=companion.version, repo=PLAYER_MODEL_REPO)
 
     assert coop.plugin_folders == ["SailwindCoop"]
     assert artifact_ready(store, COOP_GUID, "0.6.0")

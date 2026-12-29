@@ -123,6 +123,20 @@ def scan_plugins_dir(
     return PluginScanResult(tuple(discovered), tuple(skipped), tuple(skipped_errors))
 
 
+def inspect_left_out_folder(folder: Path) -> tuple[DiscoveredPlugin | None, bool]:
+    """Return the mod a plugin folder declares, if it is clear, and whether the folder only holds support DLLs."""
+    dlls = _dll_files(folder)
+    statuses = {read_plugin_metadata(dll).status for dll in dlls}
+    if statuses and statuses <= {"managed-helper", "native"}:
+        return None, True
+    try:
+        unit = _from_unit(folder.name, [folder], dlls, [], {}, {})
+    except AmbiguousPluginError as exc:
+        log.warning("Cannot tell which mod %s is: %s", folder.name, exc)
+        return None, False
+    return (unit if unit is not None and unit.declared_identity else None), False
+
+
 def discover_local_file(
     path: Path,
     catalog: list[CatalogEntry] | None = None,
