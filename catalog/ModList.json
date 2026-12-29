@@ -1012,5 +1012,11 @@
     "repo": "https://github.com/JohnGilb/SailwindBlackBox",
     "name": "Black Box",
     "plugin_folders": ["BlackBox"]
+  },
+  {
+    "guid": "com.johngilb.sailwindperformance",
+    "repo": "https://github.com/JohnGilb/SailwindPerformance",
+    "name": "Sailwind Performance",
+    "plugin_folders": ["SailwindPerformance"]
   }
 ]

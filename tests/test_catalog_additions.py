@@ -1198,6 +1198,16 @@ RELEASE_LAYOUTS = [
             "BlackBox/README.md",
         ),
     ),
+    (
+        "JohnGilb/SailwindPerformance",
+        "com.johngilb.sailwindperformance",
+        "1.3.1",
+        "SailwindPerformance.zip",
+        (
+            "SailwindPerformance/LICENSE.txt",
+            "SailwindPerformance/SailwindPerformance.dll",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
