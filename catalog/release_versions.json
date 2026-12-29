@@ -785,6 +785,11 @@
     "version": "1.0.1"
   },
   {
+    "guid": "cutterboat",
+    "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
+    "version": "1.3.2"
+  },
+  {
     "guid": "DogEggz.MoreDreams",
     "repo": "https://github.com/DogEggz01/MoreDreams",
     "version": "1.0.0"

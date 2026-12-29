@@ -54,7 +54,7 @@ from sailwind_mod_sync.library.special_mods import tied_guids
 from sailwind_mod_sync.library.store import artifact_source
 from sailwind_mod_sync.log_export import export_logs
 from sailwind_mod_sync.manager import ChangeCancelled, Manager
-from sailwind_mod_sync.models import PinnedMod, version_id
+from sailwind_mod_sync.models import Companion, PinnedMod, version_id
 from sailwind_mod_sync.packs.config_files import copy_settings, plan_copy
 from sailwind_mod_sync.packs.dependencies import DependencyPlan
 from sailwind_mod_sync.packs.modpack import BulkRollbackError
@@ -1994,6 +1994,7 @@ class MainWindow(QMainWindow):
         self._run(
             lambda progress: self.manager.update_mod(
                 pack_id, guid, progress=progress, resolve_dependencies=self._resolve_dependencies, resolve_conflicts=self._resolve_file_conflicts,
+                resolve_companions=self._resolve_companion, resolve_unowned_folders=self._resolve_unowned_folders,
             ),
             lambda _r: QTimer.singleShot(0, self._reload_views),
             f"Updating {guid}…",
@@ -2010,6 +2011,7 @@ class MainWindow(QMainWindow):
         self._run(
             lambda progress: self.manager.set_pack_mod_version(
                 pack_id, guid, pinned.version, version_raw, progress=progress, resolve_dependencies=self._resolve_dependencies,
+                resolve_companions=self._resolve_companion,
                 resolve_conflicts=self._resolve_file_conflicts,
                 resolve_unowned_folders=self._resolve_unowned_folders,
             ),
@@ -2049,6 +2051,10 @@ class MainWindow(QMainWindow):
                 pack_name = names.get(target, "")
                 done, failed = self.manager.update_mods(
                     target, items, progress=progress, resolve_dependencies=self._resolve_dependencies,
+                    resolve_companions=self._resolve_companion,
+                    resolve_unowned_folders=lambda guid, folders, name=pack_name: bool(self._gui_call(
+                        self._ask_unowned_folders, guid, folders, name,
+                    )),
                     resolve_conflicts=lambda conflicts, name=pack_name: self._gui_call(
                         self._ask_file_conflicts, conflicts, name,
                     ) or set(),
@@ -2105,6 +2111,32 @@ class MainWindow(QMainWindow):
         """Ask on the GUI thread whether to move plugin folders no mod owns out of the way of ``guid``."""
         return bool(self._gui_call(self._ask_unowned_folders, guid, folders))
 
+    def _resolve_companion(self, pack_id: str, guid: str, companion: Companion) -> bool:
+        """Ask on the GUI thread whether to add another mod that the download of ``guid`` includes."""
+        return bool(self._gui_call(self._ask_companion, pack_id, guid, companion))
+
+    def _ask_companion(self, pack_id: str, guid: str, companion: Companion) -> bool:
+        waiting = self._progress_timer.isActive()
+        self._progress_timer.stop()
+        try:
+            box = QMessageBox(QApplication.activeModalWidget() or self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("Another mod included")
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setText(
+                f"The {self._dependency_name(guid)} download also includes {companion.name}, a separate mod.\n\n"
+                f"Add {companion.name} to {self.manager.packs.get(pack_id).name}?"
+            )
+            add = box.addButton("Add", QMessageBox.ButtonRole.AcceptRole)
+            skip = box.addButton("Skip", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(add)
+            box.setEscapeButton(skip)
+            box.exec()
+            return box.clickedButton() is add
+        finally:
+            if waiting:
+                self._progress_timer.start(PROGRESS_DIALOG_DELAY_MS)
+
     def _resolve_ambiguous_plugin(self, package_name: str, candidates) -> str | None:
         """Ask on the GUI thread which plugin should represent a multi-plugin package."""
         return self._gui_call(self._ask_ambiguous_plugin, package_name, candidates)
@@ -2118,7 +2150,7 @@ class MainWindow(QMainWindow):
             if waiting:
                 self._progress_timer.start(PROGRESS_DIALOG_DELAY_MS)
 
-    def _ask_unowned_folders(self, guid: str, folders: list[str]) -> bool:
+    def _ask_unowned_folders(self, guid: str, folders: list[str], pack_name: str = "") -> bool:
         name = self.manager.mod_display_name(guid)
         listed = "\n".join(f"• {folder}" for folder in folders)
         waiting = self._progress_timer.isActive()
@@ -2127,7 +2159,8 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.question(
                 QApplication.activeModalWidget() or self,
                 "Folder already in plugins",
-                f"{name} installs into a plugin folder that is already there but belongs to no mod in this pack:\n\n"
+                f"{name} installs into a plugin folder that is already there but belongs to no mod in "
+                f"{pack_name or 'this pack'}:\n\n"
                 f"{listed}\n\nMove it to the profile's {REPLACED_FOLDERS_DIR} folder and install {name}?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
@@ -2268,8 +2301,11 @@ class MainWindow(QMainWindow):
         if same_source and current == chosen and library.has_mod(guid, library.pinned_key(pinned)):
             return
         key = library.artifact_key(guid, version, repo or (pinned.repo if pinned else ""))
-        # Pinning a downloaded copy is quick enough to do here, unless a new mod needs other mods first.
-        if library.has_mod(guid, key) and (pinned is not None and not pinned.enabled or not self.manager.dependency_plan(pack_id, guid, key)):
+        # Pinning a downloaded copy is quick enough to do here, unless a new mod needs other mods first or its
+        # download includes another mod, or was never checked for one.
+        meta = library.read_mod_meta(guid, key)
+        alone = meta is None or meta.companions == []
+        if alone and library.has_mod(guid, key) and (pinned is not None and not pinned.enabled or not self.manager.dependency_plan(pack_id, guid, key)):
             try:
                 pinned = self.manager.set_pack_mod_version(
                     pack_id, guid, version, version_raw or version, repo=repo,
@@ -2297,6 +2333,7 @@ class MainWindow(QMainWindow):
                 resolve_conflicts=self._resolve_file_conflicts,
                 resolve_unowned_folders=self._resolve_unowned_folders,
                 resolve_dependencies=self._resolve_dependencies,
+                resolve_companions=self._resolve_companion,
             ),
             lambda _r: QTimer.singleShot(0, self._reload_views),
             f"Downloading {guid} {version_raw or version}…",

@@ -79,8 +79,8 @@ def test_export_import_bundle(paths: AppPaths, tmp_path: Path) -> None:
 def test_bundle_round_trip_keeps_coop_and_player_model_folders_apart(paths: AppPaths, tmp_path: Path) -> None:
     from plugin_metadata_fixture import coop_release_files
 
-    from sailwind_mod_sync.library.download import ensure_bundled_player_model
-    from sailwind_mod_sync.library.special_mods import COOP_GUID, COOP_REPO, PLAYER_MODEL_GUID
+    from sailwind_mod_sync.library.download import ensure_companion
+    from sailwind_mod_sync.library.special_mods import COOP_GUID, COOP_REPO, PLAYER_MODEL_GUID, PLAYER_MODEL_REPO
 
     library = LibraryStore(paths)
     release = tmp_path / "SailwindCoop-v0.6.0.zip"
@@ -91,7 +91,9 @@ def test_bundle_round_trip_keeps_coop_and_player_model_folders_apart(paths: AppP
         COOP_GUID, "0.6.0", release, version_raw="v0.6.0", repo=COOP_REPO,
         source_url="https://example/coop.zip", keep_folders=["SailwindCoop"],
     )
-    model_key = ensure_bundled_player_model(library, "0.6.0")
+    [companion] = library.companions(COOP_GUID, "0.6.0")
+    model_key = ensure_companion(library, COOP_GUID, "0.6.0", companion, version=companion.version,
+                                 version_raw=companion.version, repo=PLAYER_MODEL_REPO)
     packs = PackStore(paths)
     pack = packs.create("Co-op")
     packs.upsert_mod(pack.id, PinnedMod(guid=COOP_GUID, version="0.6.0", plugin_folders=["SailwindCoop"]))

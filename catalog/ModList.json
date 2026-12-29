@@ -942,6 +942,12 @@
     "plugin_folders": ["FreehandCharting"]
   },
   {
+    "guid": "cutterboat",
+    "repo": "https://github.com/Regnion/Swan-class_Sloop-of-War",
+    "name": "Ship's Cutter",
+    "plugin_folders": ["CutterBoat"]
+  },
+  {
     "guid": "DogEggz.MoreDreams",
     "repo": "https://github.com/DogEggz01/MoreDreams",
     "name": "More Dreams",

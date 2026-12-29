@@ -10,10 +10,9 @@ COOP_REPO = "https://github.com/DiamondMiner99/sailwind-coop"
 COOP_PLUGIN_FOLDER = "SailwindCoop"
 STEAM_API_DLL = "steam_api64.dll"
 
-# Co-op release ZIPs bundle the Player Model it depends on; it is pinned as its own mod.
+# Co-op needs Player Model and ships it in its own release ZIPs.
 PLAYER_MODEL_GUID = "com.diamondminer99.playermodel"
 PLAYER_MODEL_REPO = "https://github.com/DiamondMiner99/sailwind-playermodel"
-PLAYER_MODEL_PLUGIN_FOLDER = "SailwindPlayerModel"
 # UUVR is only downloaded for the mods that need it, so it isn't listed in the catalog where anyone could add it.
 # Its releases have one zip per Unity backend; Sailwind is Unity 2019 Mono, which needs the legacy Mono build.
 UUVR_GUID = "raicuparta.uuvr-legacy"
@@ -34,6 +33,7 @@ FAIL_DOWNLOAD_VERSION = "0.0.1"
 
 KNOWN_MOD_REPOS = {
     COOP_GUID: COOP_REPO,
+    PLAYER_MODEL_GUID: PLAYER_MODEL_REPO,
     UUVR_GUID: UUVR_REPO,
     FAIL_DOWNLOAD_GUID: FAIL_DOWNLOAD_REPO,
 }

@@ -4,6 +4,7 @@ import logging
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from sailwind_mod_sync.game.plugin_metadata import read_plugin_metadata
@@ -32,10 +33,13 @@ def normalize_plugin_archive(
     dest: Path,
     keep_folders: list[str] | None = None,
     patchers_dest: Path | None = None,
+    review_left_out: Callable[[Path, list[str]], Collection[str]] | None = None,
 ) -> list[str]:
     """Extract a mod zip into dest as plugin folders ready for BepInEx/plugins.
 
     With patchers_dest, preloader patchers the zip ships for BepInEx/patchers go there as folders too.
+    review_left_out is given dest and the plugin folders that keep_folders drops, and returns the ones
+    the mod needs. Those move into its own folder, where BepInEx still finds their DLLs and no other mod shares them.
     """
     dest.mkdir(parents=True, exist_ok=True)
     _clear_dir(dest)
@@ -57,7 +61,7 @@ def normalize_plugin_archive(
         folders = _copy_plugin_contents(source, dest, archive)
         folders = _rename_generic_folders(dest, folders, keep_folders)
         _copy_overlay_steam_api(overlay_root, dest, folders)
-        folders = _retain_folders(dest, folders, keep_folders)
+        folders = _retain_folders(dest, folders, keep_folders, review_left_out)
         if patchers is not None:
             _copy_patchers(patchers, patchers_dest, folders[0])
         return folders
@@ -308,13 +312,20 @@ def _copy_tree(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest)
 
 
-def _retain_folders(dest: Path, folders: list[str], keep_folders: list[str] | None) -> list[str]:
+def _retain_folders(
+    dest: Path, folders: list[str], keep_folders: list[str] | None,
+    review_left_out: Callable[[Path, list[str]], Collection[str]] | None = None,
+) -> list[str]:
     wanted = {name.strip().lower() for name in (keep_folders or []) if name and name.strip()}
     if not wanted:
         return folders
     kept = [name for name in folders if name.lower() in wanted]
     if not kept:
         return folders
+    if review_left_out is not None:
+        for name in review_left_out(dest, [name for name in folders if name not in kept]):
+            if not (dest / kept[0] / name).exists():
+                (dest / name).rename(dest / kept[0] / name)
     dropped = sorted(child.name for child in dest.iterdir() if child.name.lower() not in wanted)
     if dropped:
         log.warning("Keeping only %s; left out %s", ", ".join(kept), ", ".join(dropped))
