@@ -964,3 +964,131 @@ def test_merge_with_custom_lists_fork_as_alternate_source() -> None:
     ]
     assert find_entry(merged, "com.example.mymod").repo == "https://github.com/example/mymod"
     assert not find_entry(merged, "com.me.own").alternate
+
+
+def test_pick_release_asset_avoids_sdk_zip_regardless_of_order() -> None:
+    from sailwind_mod_sync.catalog.github import pick_release_asset
+    from sailwind_mod_sync.models import ReleaseAsset
+
+    sdk = ReleaseAsset("Steamwind-SDK-0.6.0.zip", "https://example.invalid/Steamwind-SDK-0.6.0.zip")
+    mod = ReleaseAsset("Steamwind-0.6.0.zip", "https://example.invalid/Steamwind-0.6.0.zip")
+
+    assert pick_release_asset([sdk, mod], "net.steampacket.steamwind", "Steamwind").name == "Steamwind-0.6.0.zip"
+    assert pick_release_asset([mod, sdk], "net.steampacket.steamwind", "Steamwind").name == "Steamwind-0.6.0.zip"
+
+
+def test_add_catalog_repo_skips_bundled_dependency_missing_from_selected_asset(
+    paths: AppPaths, tmp_path: Path, monkeypatch
+) -> None:
+    import zipfile
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.config import AppConfig
+    from sailwind_mod_sync.manager import Manager
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+
+    standalone = tmp_path / "Puffin-0.6.1.zip"
+    with zipfile.ZipFile(standalone, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Puffin/Puffin.dll",
+            managed_dll((("net.steampacket.puffin", "Puffin", "0.6.1"),),
+                        dependencies=(("net.steampacket.steamwind", 1),)),
+        )
+    bundle = tmp_path / "Puffin-Bundle-0.6.1.zip"
+    with zipfile.ZipFile(bundle, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Puffin/Puffin.dll",
+            managed_dll((("net.steampacket.puffin", "Puffin", "0.6.1"),),
+                        dependencies=(("net.steampacket.steamwind", 1),)),
+        )
+        zf.writestr(
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            managed_dll((("net.steampacket.steamwind", "Steamwind", "0.6.0"),)),
+        )
+
+    files = {
+        "https://example.invalid/Puffin-0.6.1.zip": standalone.read_bytes(),
+        "https://example.invalid/Puffin-Bundle-0.6.1.zip": bundle.read_bytes(),
+    }
+
+    class _Http:
+        token = ""
+
+        def close(self) -> None:
+            return None
+
+        def download(self, url, dest: Path, progress=None) -> None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[url])
+
+    release = RemoteRelease(
+        tag="v0.6.1",
+        name="Puffin 0.6.1",
+        assets=[
+            ReleaseAsset("Puffin-0.6.1.zip", "https://example.invalid/Puffin-0.6.1.zip"),
+            ReleaseAsset("Puffin-Bundle-0.6.1.zip", "https://example.invalid/Puffin-Bundle-0.6.1.zip"),
+        ],
+        html_url="https://github.com/OatmealBowl/Puffin/releases/tag/v0.6.1",
+        prerelease=True,
+    )
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", lambda *args, **kwargs: release)
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_Http())
+    added = manager.add_catalog_repo("https://github.com/OatmealBowl/Puffin")
+
+    assert [entry.primary_guid for entry in added] == ["net.steampacket.puffin"]
+    assert added[0].plugin_folders == ["Puffin"]
+    manager.close()
+
+
+def test_add_catalog_repo_ignores_zero_plugin_sdk_zip(
+    paths: AppPaths, tmp_path: Path, monkeypatch
+) -> None:
+    import zipfile
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.config import AppConfig
+    from sailwind_mod_sync.manager import Manager
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+
+    sdk_zip = tmp_path / "Steamwind-SDK-0.6.0.zip"
+    with zipfile.ZipFile(sdk_zip, "w") as zf:
+        zf.writestr("SDK/README.md", b"# Steamwind SDK")
+    mod_zip = tmp_path / "Steamwind-0.6.0.zip"
+    with zipfile.ZipFile(mod_zip, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            managed_dll((("net.steampacket.steamwind", "Steamwind", "0.6.0"),)),
+        )
+
+    files = {
+        "https://example.invalid/Steamwind-SDK-0.6.0.zip": sdk_zip.read_bytes(),
+        "https://example.invalid/Steamwind-0.6.0.zip": mod_zip.read_bytes(),
+    }
+
+    class _Http:
+        token = ""
+
+        def close(self) -> None:
+            return None
+
+        def download(self, url, dest: Path, progress=None) -> None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[url])
+
+    release = RemoteRelease(
+        tag="v0.6.0",
+        name="Steamwind 0.6.0",
+        assets=[
+            ReleaseAsset("Steamwind-SDK-0.6.0.zip", "https://example.invalid/Steamwind-SDK-0.6.0.zip"),
+            ReleaseAsset("Steamwind-0.6.0.zip", "https://example.invalid/Steamwind-0.6.0.zip"),
+        ],
+        html_url="https://github.com/OatmealBowl/Steamwind/releases/tag/v0.6.0",
+        prerelease=True,
+    )
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", lambda *args, **kwargs: release)
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_Http())
+    added = manager.add_catalog_repo("https://github.com/OatmealBowl/Steamwind")
+
+    assert [entry.primary_guid for entry in added] == ["net.steampacket.steamwind"]
+    assert added[0].plugin_folders == ["Steamwind"]
+    manager.close()

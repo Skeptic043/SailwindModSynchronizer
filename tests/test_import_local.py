@@ -256,3 +256,120 @@ def test_import_local_rejects_duplicate_guid_across_archive_units(
     assert not resolver_called
     assert manager.packs.get(pack.id).mods == []
     manager.close()
+
+
+def test_import_local_bundle_splits_required_dependency_into_own_pin(
+    paths: AppPaths, tmp_path: Path
+) -> None:
+    from plugin_metadata_fixture import managed_dll
+
+    archive = tmp_path / "Puffin-Bundle-0.6.1.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Puffin/Puffin.dll",
+            managed_dll(
+                (("net.steampacket.puffin", "Puffin", "0.6.1"),),
+                dependencies=(("net.steampacket.steamwind", 1),),
+            ),
+        )
+        zf.writestr("BepInEx/plugins/Puffin/Puffin.bin", b"hull-data")
+        zf.writestr(
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            managed_dll((("net.steampacket.steamwind", "Steamwind", "0.6.0"),)),
+        )
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+
+    pinned = manager.import_local_mod(archive, pack.id)
+    assert pinned.guid == "net.steampacket.puffin"
+    assert pinned.version == "0.6.1"
+    assert pinned.plugin_folders == ["Puffin"]
+
+    pins = {mod.guid: mod for mod in manager.packs.get(pack.id).mods}
+    assert sorted(pins) == ["net.steampacket.puffin", "net.steampacket.steamwind"]
+    assert pins["net.steampacket.steamwind"].version == "0.6.0"
+    assert pins["net.steampacket.steamwind"].plugin_folders == ["Steamwind"]
+
+    plugins_dir = manager.packs.plugins_dir(pack.id)
+    assert (plugins_dir / "Puffin" / "Puffin.dll").is_file()
+    assert (plugins_dir / "Puffin" / "Puffin.bin").is_file()
+    assert (plugins_dir / "Steamwind" / "Steamwind.dll").is_file()
+    manager.close()
+
+
+def test_import_local_bundle_offers_optional_companion_and_respects_answer(
+    paths: AppPaths, tmp_path: Path
+) -> None:
+    from plugin_metadata_fixture import managed_dll
+
+    archive = tmp_path / "Ship-Bundle-1.0.0.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Ship/Ship.dll",
+            managed_dll((("com.example.ship", "Ship", "1.0.0"),)),
+        )
+        zf.writestr(
+            "BepInEx/plugins/Cutter/Cutter.dll",
+            managed_dll((("com.example.cutter", "Cutter", "0.9.0"),)),
+        )
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    skip_pack = manager.packs.create("Skip")
+    add_pack = manager.packs.create("Add")
+    asked: list[str] = []
+
+    manager.import_local_mod(
+        archive, skip_pack.id,
+        resolve_companions=lambda _pack, _guid, comp: asked.append(comp.guid) or False,
+    )
+    assert asked == ["com.example.cutter"]
+    assert [mod.guid for mod in manager.packs.get(skip_pack.id).mods] == ["com.example.ship"]
+    assert not (manager.packs.plugins_dir(skip_pack.id) / "Cutter").exists()
+
+    manager.import_local_mod(
+        archive, add_pack.id,
+        resolve_companions=lambda _pack, _guid, _comp: True,
+    )
+    pins = {mod.guid: mod for mod in manager.packs.get(add_pack.id).mods}
+    assert sorted(pins) == ["com.example.cutter", "com.example.ship"]
+    assert pins["com.example.cutter"].version == "0.9.0"
+    assert (manager.packs.plugins_dir(add_pack.id) / "Cutter" / "Cutter.dll").is_file()
+    manager.close()
+
+
+def test_import_local_bundle_keeps_newer_already_pinned_dependency(
+    paths: AppPaths, tmp_path: Path
+) -> None:
+    from plugin_metadata_fixture import managed_dll
+
+    newer_dep = tmp_path / "Steamwind-0.7.0.zip"
+    with zipfile.ZipFile(newer_dep, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            managed_dll((("net.steampacket.steamwind", "Steamwind", "0.7.0"),)),
+        )
+    bundle = tmp_path / "Puffin-Bundle-0.6.1.zip"
+    with zipfile.ZipFile(bundle, "w") as zf:
+        zf.writestr(
+            "BepInEx/plugins/Puffin/Puffin.dll",
+            managed_dll(
+                (("net.steampacket.puffin", "Puffin", "0.6.1"),),
+                dependencies=(("net.steampacket.steamwind", 1),),
+            ),
+        )
+        zf.writestr(
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            managed_dll((("net.steampacket.steamwind", "Steamwind", "0.6.0"),)),
+        )
+
+    manager = Manager(paths=paths, config=AppConfig(), http=_NoHttp())
+    pack = manager.packs.create("Local")
+    manager.import_local_mod(newer_dep, pack.id)
+    manager.import_local_mod(bundle, pack.id)
+
+    pins = {mod.guid: mod for mod in manager.packs.get(pack.id).mods}
+    assert pins["net.steampacket.puffin"].version == "0.6.1"
+    assert pins["net.steampacket.puffin"].plugin_folders == ["Puffin"]
+    assert pins["net.steampacket.steamwind"].version == "0.7.0"
+    manager.close()

@@ -33,6 +33,7 @@ from sailwind_mod_sync.catalog.github import (
     MOD_FILE_SUFFIXES,
     list_releases,
     parse_repo_url,
+    pick_release_asset,
     release_download_size,
     release_version,
     release_version_text,
@@ -517,6 +518,7 @@ class Manager:
                 "This GitHub release only has source code, or no files at all."
             )
         discovered = []
+        by_asset: dict[str, set[str]] = {}
         known_bundles: list[CatalogEntry] = []
         with tempfile.TemporaryDirectory(prefix="sms-catalog-") as tmp:
             for index, asset in enumerate(assets):
@@ -535,7 +537,7 @@ class Manager:
                     dest = repack_as_zip(dest, dest.with_suffix(".zip"))
                 hints = (ref.repo, asset.name or "")
                 try:
-                    discovered.extend(discover_local_file(dest, catalog=self.catalog, hints=hints, for_catalog=True))
+                    found_in_asset = discover_local_file(dest, catalog=self.catalog, hints=hints, for_catalog=True)
                 except AmbiguousPluginError as exc:
                     # A shared row can identify a whole folder even when its name matches neither DLL.
                     folder = exc.unit_name or dest.stem
@@ -556,7 +558,13 @@ class Manager:
                             asset.name, exc.candidates, guid=None, resolver=resolve_ambiguous_plugin, error=exc,
                         )
                     selected.plugin_folder = folder
-                    discovered.append(selected)
+                    found_in_asset = [selected]
+                if not found_in_asset:
+                    continue
+                discovered.extend(found_in_asset)
+                by_asset.setdefault(asset.name, set()).update(
+                    u.guid.casefold() for u in found_in_asset if getattr(u, "guid", None)
+                )
         custom = load_custom_catalog(self.paths)
         added: list[CatalogEntry] = []
         seen: set[str] = set()
@@ -565,12 +573,20 @@ class Manager:
             guid = (getattr(unit, "guid", None) or "").strip()
             if not guid or guid in seen:
                 continue
+            folder = unit.plugin_folder
+            if len(by_asset) > 1:
+                chosen = pick_release_asset(
+                    release.assets, guid, ref.repo,
+                    extra_hints=(*release_asset_hints(guid), *([folder] if folder else [])),
+                )
+                if guid.casefold() not in by_asset.get(chosen.name, ()):
+                    log.info("Skipping %s from %s because %s does not include it", guid, repo, chosen.name)
+                    continue
             existing = find_entry(self.catalog, guid, repo)
             if existing is not None and not existing.custom:
                 skipped.append(existing.name or existing.primary_guid)
                 continue
             seen.add(guid)
-            folder = unit.plugin_folder
             entry = CatalogEntry(
                 repo=repo,
                 guids=[guid],
@@ -1149,11 +1165,13 @@ class Manager:
 
     def _sort_companions(
         self, pack: ModPack, previous: PinnedMod | None, guid: str, key: str, companions: list[Companion],
+        *, plugins: list[PluginMetadata] | None = None,
     ) -> tuple[list[Companion], list[Companion], list[Companion]]:
         """Split the other mods in a download into those ``guid`` requires, those it already gave the pack, and the rest."""
         if not companions:
             return [], [], []
-        plugins = self._artifact_plugins(guid, key)
+        if plugins is None:
+            plugins = self._artifact_plugins(guid, key)
         inside = {plugin.guid.casefold() for plugin in plugins}
         needs = {item.guid.casefold() for item in outside_dependencies(plugins) if item.hard}
         if is_coop_guid(guid):
@@ -1763,12 +1781,13 @@ class Manager:
         resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
         resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
+        resolve_companions: CompanionResolver | None = None,
     ) -> PinnedMod:
         """Import a .dll, .zip, .7z or .rar mod file into the pack."""
         path = Path(path)
         options = dict(
             guid=guid, resolve_conflicts=resolve_conflicts, resolve_unowned_folders=resolve_unowned_folders,
-            resolve_ambiguous_plugin=resolve_ambiguous_plugin,
+            resolve_ambiguous_plugin=resolve_ambiguous_plugin, resolve_companions=resolve_companions,
         )
         if not needs_repack(path):
             return self._import_local_file(path, pack_id, progress, **options)
@@ -1791,6 +1810,7 @@ class Manager:
         resolve_conflicts: ConflictResolver | None = None,
         resolve_unowned_folders: UnownedFolderResolver | None = None,
         resolve_ambiguous_plugin: AmbiguousPluginResolver | None = None,
+        resolve_companions: CompanionResolver | None = None,
     ) -> PinnedMod:
         self.packs.check_recovery(pack_id)
         if progress:
@@ -1860,7 +1880,7 @@ class Manager:
                     source_url=source,
                     filename=path.name,
                 )
-                if keep := self._folders_without_other_pins(pack, meta, staging_library.mod_extracted(use_guid, cache_key)):
+                if keep := self._folders_for_imported_mod(meta, staging_library.mod_extracted(use_guid, cache_key)):
                     meta = staging_library.ingest_mod_zip(
                         use_guid, cache_key, path, version_raw=use_raw, repo=use_repo, source_url=source,
                         filename=path.name, keep_folders=keep,
@@ -1875,26 +1895,96 @@ class Manager:
                 plugin_folders=list(meta.plugin_folders),
                 version_raw=meta.version_raw,
             )
-            self._change_pack_mod(
-                pack_id, pinned, staging_library.mod_extracted(meta.guid, cache_key),
-                install=pinned.enabled, require_artifact=True,
-                cache_target=self.library.mod_dir(meta.guid, cache_key),
-                resolve_conflicts=resolve_conflicts,
-                resolve_unowned_folders=resolve_unowned_folders,
-            )
+            extracted = staging_library.mod_extracted(meta.guid, cache_key)
+            companions = list(meta.companions or ())
+            if not companions:
+                self._change_pack_mod(
+                    pack_id, pinned, extracted,
+                    install=pinned.enabled, require_artifact=True,
+                    cache_target=self.library.mod_dir(meta.guid, cache_key),
+                    resolve_conflicts=resolve_conflicts,
+                    resolve_unowned_folders=resolve_unowned_folders,
+                )
+                return pinned
+            added: list[Companion] = []
+            with self.packs.changes(pack_id):
+                pack = self.packs.get(pack_id)
+                previous = pack.find_mod(use_guid)
+                old = self.library.read_mod_meta(use_guid, self.library.pinned_key(previous)) if previous else None
+                known = {item.guid.casefold() for item in old.companions or ()} if old else set()
+                required, kept, others = self._sort_companions(
+                    pack, previous, use_guid, cache_key, companions, plugins=scan_folder(extracted)[0],
+                )
+                ready = {
+                    companion: self._cache_local_companion(path, meta, companion)
+                    for companion in (*required, *kept)
+                }
+                for companion in (*required, *kept):
+                    self._pin_companion(
+                        pack_id, use_guid, companion, ready[companion], required=companion in required,
+                        progress=progress, resolve_conflicts=resolve_conflicts,
+                        resolve_unowned_folders=resolve_unowned_folders,
+                    )
+                added = [*kept, *required]
+                chosen = [
+                    companion for companion in others
+                    if resolve_companions is not None and companion.guid.casefold() not in known
+                    and (previous is None or previous.enabled) and resolve_companions(pack_id, use_guid, companion)
+                ]
+                self._change_pack_mod(
+                    pack_id, pinned, extracted,
+                    install=pinned.enabled, require_artifact=True,
+                    cache_target=self.library.mod_dir(meta.guid, cache_key),
+                    resolve_conflicts=resolve_conflicts,
+                    resolve_unowned_folders=resolve_unowned_folders,
+                )
+
+                def set_aside(name: str, folders: list[str]) -> bool:
+                    if resolve_unowned_folders(name, folders):
+                        return True
+                    raise ChangeCancelled(f"Kept {', '.join(folders)}")
+
+                for companion in chosen:
+                    try:
+                        self.add_library_mod_to_pack(
+                            pack_id, companion.guid, self._cache_local_companion(path, meta, companion),
+                            progress=progress, resolve_conflicts=resolve_conflicts,
+                            resolve_unowned_folders=set_aside if resolve_unowned_folders is not None else None,
+                        )
+                    except ChangeCancelled as exc:
+                        log.info("Did not add %s with %s: %s", companion.guid, use_guid, exc)
+                    else:
+                        added.append(companion)
+            pack = self.packs.get(pack_id)
+            self.ensure_catalog_mods([pin for item in added if (pin := pack.find_mod(item.guid)) is not None])
             return pinned
 
-    def _folders_without_other_pins(self, pack: ModPack, meta: ArtifactMeta, extracted: Path) -> list[str] | None:
-        """Return the folders to keep of an import that also includes mods the pack has as their own pins, or None."""
-        owners = {name.casefold(): pin.guid.casefold() for pin in pack.mods if pin.guid != meta.guid
-                  for name in pin.plugin_folders}
+    def _cache_local_companion(self, zip_path: Path, meta: ArtifactMeta, companion: Companion) -> str:
+        """Ingest a companion mod folder from a locally imported archive into the library."""
+        entry = find_entry(self.catalog, companion.guid)
+        own_repo = (entry.repo if entry else "") or known_repo_for(companion.guid) or ""
+        declared = version_id(companion.version)
+        version = declared or meta.version
+        version_raw = companion.version if declared else meta.version_raw
+        repo = own_repo if (own_repo and not same_repo(own_repo, meta.repo)) else ""
+        key = self.library.artifact_key(companion.guid, version, repo)
+        if not self.library.has_mod(companion.guid, key):
+            self.library.ingest_mod_zip(
+                companion.guid, key, zip_path,
+                version_raw=version_raw, repo=repo, source_url=meta.source_url,
+                filename=meta.filename, keep_folders=[companion.folder],
+            )
+        return key
+
+    def _folders_for_imported_mod(self, meta: ArtifactMeta, extracted: Path) -> list[str] | None:
+        """Return only ``meta.guid``'s own folders when an imported archive also carries separate plugin folders."""
         keep = []
         for name in meta.plugin_folders:
-            owner = owners.get(name.casefold())
-            plugin = inspect_left_out_folder(extracted / name)[0] if owner else None
-            if plugin is None or plugin.guid.casefold() != owner:
-                keep.append(name)
-        return keep if len(keep) < len(meta.plugin_folders) else None
+            plugin, support = inspect_left_out_folder(extracted / name)
+            if not support and plugin is not None and plugin.guid.casefold() != meta.guid.casefold():
+                continue
+            keep.append(name)
+        return keep if keep and len(keep) < len(meta.plugin_folders) else None
 
     def _select_ambiguous_plugin(
         self,
