@@ -506,6 +506,42 @@ def test_import_local_bundle_enables_a_disabled_dependency(
     manager.close()
 
 
+@pytest.mark.parametrize(("primary", "disable_both"), [
+    ("Steamwind", True),  # The archive is named after the dependency.
+    ("Puffin", True),
+    ("Puffin", False),
+])
+def test_reimport_bundle_after_disabling_dependency(window, tmp_path, monkeypatch, pump_until, primary, disable_both):
+    app, win = window
+    manager = win.manager
+    pack_id = win.current_pack_id()
+    archive = _bundle(tmp_path / f"{primary}-Bundle.zip", [PUFFIN, STEAMWIND])
+    imported = manager.import_local_mod(archive, pack_id, resolve_companions=lambda *_: True)
+    assert imported.guid == (STEAMWIND[1] if primary == "Steamwind" else PUFFIN[1])
+    win._reload_views()
+
+    def answer(guid, dependents, action):
+        assert (guid, dependents, action) == (STEAMWIND[1], [PUFFIN[1]], "Disable")
+        return disable_both
+
+    monkeypatch.setattr(win, "_ask_dependents", answer)
+    win._toggle_mod(STEAMWIND[1], False)
+    assert pump_until(app, lambda: not win._busy, timeout=10)
+    assert {m.guid: m.enabled for m in manager.packs.get(pack_id).mods} == {
+        PUFFIN[1]: not disable_both, STEAMWIND[1]: False,
+    }
+
+    manager.import_local_mod(archive, pack_id, resolve_companions=lambda *_: True)
+    enabled = not disable_both
+    assert {m.guid: m.enabled for m in manager.packs.get(pack_id).mods} == {
+        PUFFIN[1]: enabled, STEAMWIND[1]: enabled,
+    }
+    for folder in ("Puffin", "Steamwind"):
+        assert (manager.packs.plugins_dir(pack_id) / folder / f"{folder}.dll").is_file() == enabled
+    manager.set_mod_enabled(pack_id, STEAMWIND[1], not enabled)
+    assert manager.packs.get(pack_id).find_mod(STEAMWIND[1]).enabled != enabled
+
+
 def test_import_local_for_a_missing_pin_keeps_the_mods_own_folder(paths: AppPaths, tmp_path: Path) -> None:
     from plugin_metadata_fixture import managed_dll
 
