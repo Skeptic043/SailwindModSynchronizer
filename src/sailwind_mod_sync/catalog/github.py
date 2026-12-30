@@ -175,7 +175,10 @@ def pick_release_asset(
     repo_l = repo_name.lower()
     hints = [hint.lower() for hint in extra_hints if hint]
 
-    def score(asset: ReleaseAsset) -> int:
+    # An SDK is for mod authors, so it comes last unless the wanted mod is itself named like one.
+    wants_sdk = any("sdk" in wanted for wanted in (guid_tail, *hints))
+
+    def score(asset: ReleaseAsset) -> tuple[bool, int]:
         name = asset.name.lower()
         points = 0
         if name.endswith(".zip"):
@@ -197,9 +200,8 @@ def pick_release_asset(
             points -= 20
         if name.endswith("-sources.zip") or name.endswith("_source.zip"):
             points -= 20
-        if re.search(r"(^|[^a-z0-9])sdk([^a-z0-9]|$)", name):
-            points -= 20
-        return points
+        is_sdk = re.search(r"sdk(?![a-z])", name) is not None
+        return wants_sdk or not is_sdk, points
 
     return max(usable, key=score)
 

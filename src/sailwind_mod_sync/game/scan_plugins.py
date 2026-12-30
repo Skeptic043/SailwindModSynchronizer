@@ -533,16 +533,30 @@ def _primary_plugin(declared, name: str, hints: tuple[str, ...]):
     matches = [plugin for plugin in declared if _plugin_keys(plugin) & labels]
     if len(matches) == 1:
         return matches[0]
-    tokens = {
-        tok
-        for label in (name, *hints)
-        for tok in re.split(r"[^a-z0-9]+", re.sub(r"\.(?:zip|dll)$", "", label, flags=re.IGNORECASE).lower())
-        if tok
+    named: set[int] = set()
+    for label in (name, *hints):
+        named |= _named_in_label(declared, label)
+    return declared[named.pop()] if len(named) == 1 else None
+
+
+def _named_in_label(declared, label: str) -> set[int]:
+    """Return the indexes of the plugins whose whole name appears in ``label``, such as Puffin in Puffin-Bundle-0.6.1.
+
+    A name inside a longer one doesn't count: Better-Sails-Bundle names Better Sails, not Sails.
+    """
+    base = re.sub(r"\.(?:zip|dll)$", "", label, flags=re.IGNORECASE)
+    words = [word for word in re.split(r"[^a-z0-9]+", base.lower()) if word]
+    found = [
+        (index, start, end)
+        for index, keys in enumerate(map(_plugin_keys, declared))
+        for start in range(len(words))
+        for end in range(start + 1, len(words) + 1)
+        if "".join(words[start:end]) in keys
+    ]
+    return {
+        index for index, start, end in found
+        if not any(s <= start and end <= e and e - s > end - start for _, s, e in found)
     }
-    matches = [plugin for plugin in declared if _plugin_keys(plugin) & tokens]
-    if len(matches) == 1:
-        return matches[0]
-    return None
 
 
 def _skip_dll(path: Path) -> bool:

@@ -99,7 +99,7 @@ from sailwind_mod_sync.library.special_mods import (
     tied_pack_guids,
     unlisted_mod_name,
 )
-from sailwind_mod_sync.library.store import LibraryStore, artifact_source, source_matches
+from sailwind_mod_sync.library.store import LibraryStore, artifact_source, key_version, source_matches
 from sailwind_mod_sync.logutil import log_duration, setup_logging
 from sailwind_mod_sync.models import (
     ArtifactMeta,
@@ -569,23 +569,25 @@ class Manager:
         added: list[CatalogEntry] = []
         seen: set[str] = set()
         skipped: list[str] = []
+        unavailable: list[str] = []
         for unit in discovered:
             guid = (getattr(unit, "guid", None) or "").strip()
             if not guid or guid in seen:
                 continue
             folder = unit.plugin_folder
-            if len(by_asset) > 1:
+            existing = find_entry(self.catalog, guid, repo)
+            if existing is not None and not existing.custom:
+                skipped.append(existing.name or existing.primary_guid)
+                continue
+            if len(assets) > 1:
                 chosen = pick_release_asset(
                     release.assets, guid, ref.repo,
                     extra_hints=(*release_asset_hints(guid), *([folder] if folder else [])),
                 )
                 if guid.casefold() not in by_asset.get(chosen.name, ()):
                     log.info("Skipping %s from %s because %s does not include it", guid, repo, chosen.name)
+                    unavailable.append(f"{unit.name.strip() or guid} is not in {chosen.name}")
                     continue
-            existing = find_entry(self.catalog, guid, repo)
-            if existing is not None and not existing.custom:
-                skipped.append(existing.name or existing.primary_guid)
-                continue
             seen.add(guid)
             entry = CatalogEntry(
                 repo=repo,
@@ -623,6 +625,11 @@ class Manager:
             )
             custom = upsert_custom_entry(custom, entry)
             added.append(entry)
+        if not added and unavailable:
+            raise ValueError(
+                f"Nothing was added from {repo}. {'; '.join(dict.fromkeys(unavailable))}, "
+                "the file Mod Sync would download from this release."
+            )
         if not added:
             known = ", ".join(dict.fromkeys(skipped))
             extra = f" as {known}" if known else ""
@@ -1205,42 +1212,60 @@ class Manager:
         as its catalog entry is, so that the next release is an update.
         """
         meta = self.library.read_mod_meta(guid, key)
-        entry = find_entry(self.catalog, companion.guid)
-        own_repo = (entry.repo if entry else "") or known_repo_for(companion.guid) or ""
-        version, version_raw, repo = meta.version, meta.version_raw, meta.repo
-        if own_repo and not same_repo(own_repo, repo) and (declared := version_id(companion.version)):
-            version, version_raw, repo = declared, declared, own_repo
+        version, version_raw, repo = self._companion_release(meta, companion)
         return ensure_companion(
             self.library, guid, key, companion, version=version, version_raw=version_raw, repo=repo,
         )
 
+    def _companion_release(self, meta: ArtifactMeta, companion: Companion) -> tuple[str, str, str]:
+        """Return the version, version text and repository of ``companion`` from the download ``meta`` describes."""
+        own_repo = self._companion_repo(companion)
+        if own_repo and not same_repo(own_repo, meta.repo) and (declared := version_id(companion.version)):
+            return declared, declared, own_repo
+        return meta.version, meta.version_raw, meta.repo
+
+    def _companion_repo(self, companion: Companion) -> str:
+        entry = find_entry(self.catalog, companion.guid)
+        return (entry.repo if entry else "") or known_repo_for(companion.guid) or ""
+
     def _pin_companion(
         self, pack_id: str, guid: str, companion: Companion, key: str, *, required: bool,
         progress: ProgressFn | None, resolve_conflicts: ConflictResolver | None,
-        resolve_unowned_folders: UnownedFolderResolver | None,
+        resolve_unowned_folders: UnownedFolderResolver | None, staged: LibraryStore | None = None,
     ) -> None:
-        """Pin a companion that ``guid`` requires or already gave the pack as its own mod, before ``guid`` changes.
+        """Pin a companion of ``guid`` as its own mod.
 
         A newer pin stays. A required mod is enabled with an enabled or new ``guid``, and one added beside a
-        disabled ``guid`` starts disabled too.
+        disabled ``guid`` starts disabled too. A companion ``staged`` by an import enters the library with the
+        pin, and replaces the files of a pin on the same library key, as importing that mod alone would.
         """
         pack = self.packs.get(pack_id)
         owner = pack.find_mod(guid)
         owner_enabled = owner is None or owner.enabled
         current = pack.find_mod(companion.guid)
-        meta = self.library.read_mod_meta(companion.guid, key)
-        if meta is not None and (current is None or is_newer(meta.version, current.version)):
-            if current is not None:
+        source = staged or self.library
+        source_key = key_version(key) if staged else key
+        meta = source.read_mod_meta(companion.guid, source_key)
+        newer = meta is not None and (current is None or is_newer(meta.version, current.version))
+        rebuilt = (
+            staged is not None and current is not None and current.version == meta.version
+            and self.library.pinned_key(current) == key
+        )
+        if newer or rebuilt:
+            if current is not None and newer:
                 self._confirm_dependency_update(pack, current, meta.version)
             pinned = PinnedMod(
-                guid=companion.guid, version=meta.version, repo=artifact_source(meta) or meta.repo,
-                enabled=current.enabled if current else owner_enabled,
+                guid=companion.guid, version=meta.version,
+                repo=artifact_source(meta) or meta.repo or (current.repo if rebuilt else ""),
+                # Enable it in this change: an open change locks a library folder it replaces against a second one.
+                enabled=current.enabled or (required and owner_enabled) if current else owner_enabled,
                 plugin_folders=list(meta.plugin_folders), version_raw=meta.version_raw,
             )
             self._change_pack_mod(
-                pack_id, pinned, self.library.mod_extracted(companion.guid, key), install=pinned.enabled,
+                pack_id, pinned, source.mod_extracted(companion.guid, source_key), install=pinned.enabled,
                 require_artifact=True, taken_from=guid, resolve_conflicts=resolve_conflicts,
                 resolve_unowned_folders=resolve_unowned_folders,
+                cache_target=self.library.mod_dir(companion.guid, key) if staged else None,
             )
             if progress:
                 progress(f"Added {companion.name} {meta.version} to the pack…")
@@ -1827,7 +1852,9 @@ class Manager:
             if len(found) == 1:
                 plugin = found[0]
             else:
-                picked = _primary_plugin(found, path.stem, ())
+                # A file imported for a missing mod can be a bundle named after another one.
+                wanted = next((item for item in found if guid and item.guid.casefold() == guid.casefold()), None)
+                picked = wanted or _primary_plugin(found, path.stem, ())
                 if picked is not None:
                     plugin = picked
                 else:
@@ -1880,7 +1907,9 @@ class Manager:
                     source_url=source,
                     filename=path.name,
                 )
-                if keep := self._folders_for_imported_mod(meta, staging_library.mod_extracted(use_guid, cache_key)):
+                if keep := self._folders_for_imported_mod(
+                    meta, staging_library.mod_extracted(use_guid, cache_key), plugin.guid,
+                ):
                     meta = staging_library.ingest_mod_zip(
                         use_guid, cache_key, path, version_raw=use_raw, repo=use_repo, source_url=source,
                         filename=path.name, keep_folders=keep,
@@ -1915,22 +1944,30 @@ class Manager:
                 required, kept, others = self._sort_companions(
                     pack, previous, use_guid, cache_key, companions, plugins=scan_folder(extracted)[0],
                 )
+
                 ready = {
-                    companion: self._cache_local_companion(path, meta, companion)
+                    companion: self._stage_local_companion(staging_library, meta, cache_key, companion)
                     for companion in (*required, *kept)
                 }
-                for companion in (*required, *kept):
+
+                def pin_companion(companion: Companion, unowned: UnownedFolderResolver | None) -> None:
+                    key, staged = ready[companion]
                     self._pin_companion(
-                        pack_id, use_guid, companion, ready[companion], required=companion in required,
-                        progress=progress, resolve_conflicts=resolve_conflicts,
-                        resolve_unowned_folders=resolve_unowned_folders,
+                        pack_id, use_guid, companion, key, required=companion in required, progress=progress,
+                        resolve_conflicts=resolve_conflicts, resolve_unowned_folders=unowned, staged=staged,
                     )
+
+                for companion in (*required, *kept):
+                    pin_companion(companion, resolve_unowned_folders)
                 added = [*kept, *required]
                 chosen = [
                     companion for companion in others
                     if resolve_companions is not None and companion.guid.casefold() not in known
                     and (previous is None or previous.enabled) and resolve_companions(pack_id, use_guid, companion)
                 ]
+                # Installing the import moves its staged zip into the library, so take these from it first.
+                for companion in chosen:
+                    ready[companion] = self._stage_local_companion(staging_library, meta, cache_key, companion)
                 self._change_pack_mod(
                     pack_id, pinned, extracted,
                     install=pinned.enabled, require_artifact=True,
@@ -1946,11 +1983,7 @@ class Manager:
 
                 for companion in chosen:
                     try:
-                        self.add_library_mod_to_pack(
-                            pack_id, companion.guid, self._cache_local_companion(path, meta, companion),
-                            progress=progress, resolve_conflicts=resolve_conflicts,
-                            resolve_unowned_folders=set_aside if resolve_unowned_folders is not None else None,
-                        )
+                        pin_companion(companion, set_aside if resolve_unowned_folders is not None else None)
                     except ChangeCancelled as exc:
                         log.info("Did not add %s with %s: %s", companion.guid, use_guid, exc)
                     else:
@@ -1959,31 +1992,41 @@ class Manager:
             self.ensure_catalog_mods([pin for item in added if (pin := pack.find_mod(item.guid)) is not None])
             return pinned
 
-    def _cache_local_companion(self, zip_path: Path, meta: ArtifactMeta, companion: Companion) -> str:
-        """Ingest a companion mod folder from a locally imported archive into the library."""
-        entry = find_entry(self.catalog, companion.guid)
-        own_repo = (entry.repo if entry else "") or known_repo_for(companion.guid) or ""
-        declared = version_id(companion.version)
-        version = declared or meta.version
-        version_raw = companion.version if declared else meta.version_raw
-        repo = own_repo if (own_repo and not same_repo(own_repo, meta.repo)) else ""
-        key = self.library.artifact_key(companion.guid, version, repo)
-        if not self.library.has_mod(companion.guid, key):
-            self.library.ingest_mod_zip(
-                companion.guid, key, zip_path,
-                version_raw=version_raw, repo=repo, source_url=meta.source_url,
-                filename=meta.filename, keep_folders=[companion.folder],
-            )
-        return key
+    def _stage_local_companion(
+        self, staging: LibraryStore, meta: ArtifactMeta, staged_key: str, companion: Companion,
+    ) -> tuple[str, LibraryStore | None]:
+        """Return the library key of a companion of an imported mod, and the staging library if its files are there.
 
-    def _folders_for_imported_mod(self, meta: ArtifactMeta, extracted: Path) -> list[str] | None:
-        """Return only ``meta.guid``'s own folders when an imported archive also carries separate plugin folders."""
+        Outside the catalog a companion keeps its declared version, because the import has no release to follow.
+        A copy the library downloaded from the mod's own release stays.
+        """
+        declared = version_id(companion.version)
+        if declared and not self._companion_repo(companion):
+            version, version_raw, repo = declared, companion.version, ""
+        else:
+            version, version_raw, repo = self._companion_release(meta, companion)
+        key = self.library.artifact_key(companion.guid, version, repo)
+        cached = self.library.read_mod_meta(companion.guid, key)
+        if cached is not None and artifact_source(cached) and self.library.has_mod(companion.guid, key):
+            return key, None
+        ensure_companion(
+            staging, meta.guid, staged_key, companion, version=key_version(key), version_raw=version_raw, repo=repo,
+        )
+        return key, staging
+
+    def _folders_for_imported_mod(self, meta: ArtifactMeta, extracted: Path, declared_guid: str) -> list[str] | None:
+        """Return only the imported mod's own folders when its archive also carries separate plugin folders.
+
+        The pack can know the mod by another GUID than the ``declared_guid`` its DLL has.
+        """
+        own = {meta.guid.casefold(), declared_guid.casefold()}
         keep = []
         for name in meta.plugin_folders:
             plugin, support = inspect_left_out_folder(extracted / name)
-            if not support and plugin is not None and plugin.guid.casefold() != meta.guid.casefold():
-                continue
-            keep.append(name)
+            if support or plugin is None or any(
+                item.guid.casefold() in own for item in scan_folder(extracted / name)[0]
+            ):
+                keep.append(name)
         return keep if keep and len(keep) < len(meta.plugin_folders) else None
 
     def _select_ambiguous_plugin(

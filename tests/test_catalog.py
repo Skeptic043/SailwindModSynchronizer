@@ -2,6 +2,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from sailwind_mod_sync.catalog.github import (
     GitHubDownloadError,
     download_release_asset,
@@ -1091,4 +1093,61 @@ def test_add_catalog_repo_ignores_zero_plugin_sdk_zip(
 
     assert [entry.primary_guid for entry in added] == ["net.steampacket.steamwind"]
     assert added[0].plugin_folders == ["Steamwind"]
+    manager.close()
+
+
+@pytest.mark.parametrize("names, expected", [
+    (("Puffin-SDK.zip", "Puffin.dll"), "Puffin.dll"),
+    (("PuffinSDK.zip", "PuffinMod.zip"), "PuffinMod.zip"),
+    (("Puffin-SDK.zip",), "Puffin-SDK.zip"),
+])
+def test_pick_release_asset_takes_an_sdk_only_when_nothing_else_is_there(names, expected) -> None:
+    from sailwind_mod_sync.catalog.github import pick_release_asset
+    from sailwind_mod_sync.models import ReleaseAsset
+
+    assets = [ReleaseAsset(name, f"https://example.invalid/{name}") for name in names]
+    assert pick_release_asset(assets, "com.example.puffin", "Puffin", ("Puffin",)).name == expected
+
+
+def test_pick_release_asset_can_pick_a_mod_named_sdk() -> None:
+    from sailwind_mod_sync.catalog.github import pick_release_asset
+    from sailwind_mod_sync.models import ReleaseAsset
+
+    assets = [ReleaseAsset(name, f"https://example.invalid/{name}") for name in ("Puffin.zip", "SailSDK.zip")]
+    assert pick_release_asset(assets, "com.example.sailsdk", "Mods").name == "SailSDK.zip"
+
+
+def test_add_catalog_repo_names_the_download_that_lacks_the_mod(paths: AppPaths, tmp_path: Path, monkeypatch) -> None:
+    import zipfile
+    from plugin_metadata_fixture import managed_dll
+    from sailwind_mod_sync.catalog.custom import load_custom_catalog
+    from sailwind_mod_sync.config import AppConfig
+    from sailwind_mod_sync.manager import Manager
+    from sailwind_mod_sync.models import ReleaseAsset, RemoteRelease
+
+    with zipfile.ZipFile(tmp_path / "Boats-Examples.zip", "w") as zf:
+        zf.writestr("readme.md", b"Examples")
+    with zipfile.ZipFile(tmp_path / "Release.zip", "w") as zf:
+        zf.writestr("BepInEx/plugins/Alpha/Alpha.dll", managed_dll((("com.example.alpha", "Alpha", "1.0.0"),)))
+
+    class _Http:
+        token = ""
+
+        def close(self) -> None:
+            return None
+
+        def download(self, url, dest: Path, progress=None) -> None:
+            dest.write_bytes((tmp_path / url.rsplit("/", 1)[-1]).read_bytes())
+
+    release = RemoteRelease(
+        tag="v1.0.0", name="Boats 1.0.0",
+        assets=[ReleaseAsset(name, f"https://example.invalid/{name}") for name in ("Boats-Examples.zip", "Release.zip")],
+        html_url="https://github.com/example/Boats/releases/tag/v1.0.0", prerelease=False,
+    )
+    monkeypatch.setattr("sailwind_mod_sync.manager.fetch_release", lambda *args, **kwargs: release)
+    manager = Manager(paths=paths, config=AppConfig(), http=_Http())
+
+    with pytest.raises(ValueError, match="Alpha is not in Boats-Examples.zip"):
+        manager.add_catalog_repo("https://github.com/example/Boats")
+    assert load_custom_catalog(paths) == []
     manager.close()
