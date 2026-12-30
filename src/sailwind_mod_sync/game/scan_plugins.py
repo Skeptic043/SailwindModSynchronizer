@@ -533,6 +533,15 @@ def _primary_plugin(declared, name: str, hints: tuple[str, ...]):
     matches = [plugin for plugin in declared if _plugin_keys(plugin) & labels]
     if len(matches) == 1:
         return matches[0]
+    tokens = {
+        tok
+        for label in (name, *hints)
+        for tok in re.split(r"[^a-z0-9]+", re.sub(r"\.(?:zip|dll)$", "", label, flags=re.IGNORECASE).lower())
+        if tok
+    }
+    matches = [plugin for plugin in declared if _plugin_keys(plugin) & tokens]
+    if len(matches) == 1:
+        return matches[0]
     return None
 
 

@@ -197,6 +197,8 @@ def pick_release_asset(
             points -= 20
         if name.endswith("-sources.zip") or name.endswith("_source.zip"):
             points -= 20
+        if re.search(r"(^|[^a-z0-9])sdk([^a-z0-9]|$)", name):
+            points -= 20
         return points
 
     return max(usable, key=score)

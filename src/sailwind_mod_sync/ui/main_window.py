@@ -2695,6 +2695,7 @@ class MainWindow(QMainWindow):
                         path, pack_id, progress=progress, resolve_conflicts=self._resolve_file_conflicts,
                         resolve_unowned_folders=self._resolve_unowned_folders,
                         resolve_ambiguous_plugin=self._resolve_ambiguous_plugin,
+                        resolve_companions=self._resolve_companion,
                     ))
                 except BulkRollbackError:
                     raise
@@ -2739,6 +2740,7 @@ class MainWindow(QMainWindow):
             imported = self.manager.import_local_mod(
                 file_path, pack_id, progress=progress, guid=guid, resolve_conflicts=self._resolve_file_conflicts,
                 resolve_unowned_folders=self._resolve_unowned_folders,
+                resolve_companions=self._resolve_companion,
             )
             return [imported], self.manager.affected_consumers(snapshot, {imported.guid})
 
