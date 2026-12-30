@@ -1,11 +1,8 @@
 # Change Log
 
-## 0.11.1rc35 (Unofficial Windows test build)
+## 0.11.1rc36 (Unofficial Windows preview)
 
-- Importing a ZIP with several mods adds the ones the main mod needs and asks about the others
-- Mod Sync recognizes the main mod in ZIPs named like `Puffin-Bundle-0.6.1.zip`
-- Adding a repository to the catalog no longer lists mods that its download does not include
-- Mod Sync no longer picks an SDK download over the mod
+- When you import a ZIP with several mods, Mod Sync adds the ones the main mod requires and asks which others you want to add
 
 ## 0.11.1rc34 (Unofficial Windows preview)
 

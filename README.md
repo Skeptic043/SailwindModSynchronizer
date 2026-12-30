@@ -1,6 +1,6 @@
 # Sailwind Mod Synchronizer
 
-> **Unofficial Windows preview by Skeptic043.** See the [preview release](https://github.com/Skeptic043/SailwindModSynchronizer/releases/tag/v0.11.1rc34) for the download and changes. The installation links below point to the official releases.
+> **Unofficial Windows preview by Skeptic043.** See the [preview release](https://github.com/Skeptic043/SailwindModSynchronizer/releases/tag/v0.11.1rc36) for the download and changes. The installation links below point to the official releases.
 
 A mod manager for [Sailwind](https://store.steampowered.com/app/1764530/Sailwind/). Mod Sync keeps sets of mods as separate **ModPacks**, downloads and updates them from GitHub and GitLab, and starts the game with the pack you pick. Your Steam game folder stays vanilla: each pack runs from its own folder through UnityDoorstop.
 
