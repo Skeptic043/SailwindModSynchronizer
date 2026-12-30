@@ -1,3 +1,3 @@
 """Sailwind Mod Synchronizer — desktop mod manager."""
 
-__version__ = "0.11.1rc34"
+__version__ = "0.11.1rc35"

@@ -1,5 +1,12 @@
 # Change Log
 
+## 0.11.1rc35 (Unofficial Windows test build)
+
+- Importing a ZIP with several mods adds the ones the main mod needs and asks about the others
+- Mod Sync recognizes the main mod in ZIPs named like `Puffin-Bundle-0.6.1.zip`
+- Adding a repository to the catalog no longer lists mods that its download does not include
+- Mod Sync no longer picks an SDK download over the mod
+
 ## 0.11.1rc34 (Unofficial Windows preview)
 
 - When a download includes another mod, such as the Ship's Cutter with Swan, Mod Sync asks whether to add it. Updating a mod no longer removes one you already had
