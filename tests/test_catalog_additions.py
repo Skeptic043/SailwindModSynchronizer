@@ -1208,6 +1208,23 @@ RELEASE_LAYOUTS = [
             "SailwindPerformance/SailwindPerformance.dll",
         ),
     ),
+    (
+        "Skeptic043/Sailwind-Lowland-Craft",
+        "com.skeptic043.sailwind.lowlandcraft",
+        "v0.4.1",
+        "LowlandCraft-0.4.1.zip",
+        (
+            "manifest.json",
+            "README.md",
+            "CHANGELOG.md",
+            "LICENSE",
+            "LICENSES.md",
+            "icon.png",
+            "BepInEx/plugins/LowlandCraft/LowlandCraft.dll",
+            "BepInEx/plugins/LowlandCraft/bundles/lemsteraak",
+            "BepInEx/plugins/LowlandCraft/bundles/yacht",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1242,6 +1259,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "FluffyJesus/Terra_Incognita": "TerraIncognita",
     "Skeptic043/Sailwind-HelmVR": "HelmVR",
     "Regnion/Swan-class_Sloop-of-War": "Swan",
+    "Skeptic043/Sailwind-Lowland-Craft": "LowlandCraft",
 }
 
 

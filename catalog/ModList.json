@@ -1018,5 +1018,11 @@
     "repo": "https://github.com/JohnGilb/SailwindPerformance",
     "name": "Sailwind Performance",
     "plugin_folders": ["SailwindPerformance"]
+  },
+  {
+    "guid": "com.skeptic043.sailwind.lowlandcraft",
+    "repo": "https://github.com/Skeptic043/Sailwind-Lowland-Craft",
+    "name": "Lowland Craft",
+    "plugin_folders": ["LowlandCraft"]
   }
 ]
