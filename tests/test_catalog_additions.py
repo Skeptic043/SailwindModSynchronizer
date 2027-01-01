@@ -1255,6 +1255,22 @@ RELEASE_LAYOUTS = [
         "SailwindWoodcutting.dll",
         ("SailwindWoodcutting.dll",),
     ),
+    (
+        "pander33/SailwindCoop",
+        "com.sailwind.coop",
+        "v0.20.2",
+        "SailwindCoop-0.20.2.zip",
+        (
+            "BepInEx/patchers/SailwindCoop/SailwindCoop.Patcher.dll",
+            "BepInEx/plugins/SailwindCoop/Facepunch.Steamworks.Win64.dll",
+            "BepInEx/plugins/SailwindCoop/LiteNetLib.dll",
+            "BepInEx/plugins/SailwindCoop/SailwindCoop.dll",
+            "BepInEx/plugins/SailwindCoop/steam_api64.dll",
+            "BepInEx/plugins/SailwindCoop/native/sailwind_opus.dll",
+            "BepInEx/plugins/SailwindCoop/native/sailwind_rnnoise.dll",
+            "BepInEx/plugins/SailwindCoop/sounds/landho.wav",
+        ),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
@@ -1290,6 +1306,7 @@ RUNTIME_LAYOUT_FOLDERS = {
     "Skeptic043/Sailwind-HelmVR": "HelmVR",
     "Regnion/Swan-class_Sloop-of-War": "Swan",
     "Skeptic043/Sailwind-Lowland-Craft": "LowlandCraft",
+    "pander33/SailwindCoop": "SailwindCoop",
 }
 
 
@@ -1406,6 +1423,10 @@ def test_catalog_release_resolves_and_preserves_plugin_payload(
     extracted_names = {path.name for path in extracted.rglob("*") if path.is_file()}
     # All runtime binaries and asset files must survive folder filtering.
     for name in files:
+        if name.startswith("BepInEx/patchers/"):
+            patchers = store.mod_patchers(meta.guid, meta.version)
+            assert list(patchers.rglob(Path(name).name))
+            continue
         runtime_file = (
             name.lower().endswith(".dll")
             or ("/" in name and not name.startswith(("docs/", "licenses/", "Companion/")))

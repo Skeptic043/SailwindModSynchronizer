@@ -868,5 +868,10 @@
     "guid": "local.aladin.sailwind.woodcutting",
     "repo": "https://github.com/aladinkinach/Sailwind-Woodcutting-Mod",
     "version": "v0.2.3"
+  },
+  {
+    "guid": "com.sailwind.coop",
+    "repo": "https://github.com/pander33/SailwindCoop",
+    "version": "v0.20.2"
   }
 ]

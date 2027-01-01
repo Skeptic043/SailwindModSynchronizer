@@ -1042,5 +1042,11 @@
     "repo": "https://github.com/aladinkinach/Sailwind-Woodcutting-Mod",
     "name": "Sailwind Woodcutting",
     "plugin_folders": ["SailwindWoodcutting"]
+  },
+  {
+    "guid": "com.sailwind.coop",
+    "repo": "https://github.com/pander33/SailwindCoop",
+    "name": "SailwindCoop (Open World)",
+    "plugin_folders": ["SailwindCoop"]
   }
 ]
