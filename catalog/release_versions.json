@@ -853,5 +853,20 @@
     "guid": "com.skeptic043.sailwind.lowlandcraft",
     "repo": "https://github.com/Skeptic043/Sailwind-Lowland-Craft",
     "version": "v0.4.1"
+  },
+  {
+    "guid": "net.steampacket.steamwind",
+    "repo": "https://github.com/OatmealBowl/Steamwind",
+    "version": "v0.6.1"
+  },
+  {
+    "guid": "net.steampacket.puffin",
+    "repo": "https://github.com/OatmealBowl/Puffin",
+    "version": "v0.6.2.1"
+  },
+  {
+    "guid": "local.aladin.sailwind.woodcutting",
+    "repo": "https://github.com/aladinkinach/Sailwind-Woodcutting-Mod",
+    "version": "v0.2.3"
   }
 ]

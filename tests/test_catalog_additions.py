@@ -1225,6 +1225,36 @@ RELEASE_LAYOUTS = [
             "BepInEx/plugins/LowlandCraft/bundles/yacht",
         ),
     ),
+    (
+        "OatmealBowl/Steamwind",
+        "net.steampacket.steamwind",
+        "v0.6.1",
+        "Steamwind-0.6.1.zip",
+        (
+            "BepInEx/plugins/Steamwind/LICENSE.md",
+            "BepInEx/plugins/Steamwind/Steamwind.dll",
+            "BepInEx/plugins/Steamwind/THIRD-PARTY-NOTICES.md",
+        ),
+    ),
+    (
+        "OatmealBowl/Puffin",
+        "net.steampacket.puffin",
+        "v0.6.2.1",
+        "Puffin-0.6.2.1.zip",
+        (
+            "BepInEx/plugins/Puffin/LICENSE.md",
+            "BepInEx/plugins/Puffin/Puffin.dll",
+            "BepInEx/plugins/Puffin/SoundCredits.md",
+            "BepInEx/plugins/Puffin/THIRD-PARTY-NOTICES.md",
+        ),
+    ),
+    (
+        "aladinkinach/Sailwind-Woodcutting-Mod",
+        "local.aladin.sailwind.woodcutting",
+        "v0.2.3",
+        "SailwindWoodcutting.dll",
+        ("SailwindWoodcutting.dll",),
+    ),
 ]
 
 RELEASE_TAG_OVERRIDES = {
